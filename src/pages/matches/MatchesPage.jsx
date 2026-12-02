@@ -6,10 +6,14 @@ import { StrokePlayScorer, listDrafts, clearDraft } from '../scoring/StrokePlayS
 import { MatchPlayScorer, listMPDrafts, clearMPDraft } from '../scoring/MatchPlayScorer';
 import { AdminPanel } from './AdminPanel';
 import { vsParLabel, vsParColor, buildLeaderboard, parsToArray, totalPar } from '../../utils/strokeplay';
+import { calculatePoolStandings } from '../../utils/matchplayPools';
 import { Trophy, Calendar, Play, ChevronRight, Settings, ChevronLeft, AlertCircle } from 'lucide-react';
 
 // ─── ROUND CARD ───────────────────────────────────────────────────────────────
-const RoundCard = ({ round, index, course, myScore, isAdmin, onStart, onStatusChange }) => {
+const RoundCard = ({
+  round, index, course, myScore, isAdmin, onStart, onStatusChange,
+  isMatchplay, myMatch, opponent, poolName,
+}) => {
   const statusColors = { upcoming: '#fbbf24', active: '#4ade80', complete: 'var(--text-muted)' };
   const status = round.status || 'upcoming';
   const [changingStatus, setChangingStatus] = useState(false);
@@ -29,6 +33,9 @@ const RoundCard = ({ round, index, course, myScore, isAdmin, onStart, onStatusCh
         <div>
           <div style={{ fontSize: 16, fontWeight: 800, color: 'var(--text-primary)', fontFamily: "'Syne', sans-serif" }}>
             Round {index + 1}
+            {round.round_type === 'finals' && (
+              <span style={{ marginLeft: 8, fontSize: 11, color: '#fbbf24' }}>🏆 Finals</span>
+            )}
           </div>
           <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 3 }}>
             {formatDate(round.scheduled_date)} · {course?.name || '—'} · {round.total_holes} holes
@@ -37,7 +44,48 @@ const RoundCard = ({ round, index, course, myScore, isAdmin, onStart, onStatusCh
         <Badge label={status} color={statusColors[status]} />
       </div>
 
-      {myScore ? (
+      {/* Matchplay fixture banner */}
+      {isMatchplay && (
+        <div style={{
+          background: 'var(--bg-input)', border: '1px solid var(--border)',
+          borderRadius: 10, padding: '9px 12px', marginBottom: 12,
+          display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+        }}>
+          {myMatch ? (
+            <>
+              <div style={{ fontSize: 13, color: 'var(--text-primary)' }}>
+                ⚔️ vs <strong>{formatName(opponent?.name || 'Opponent')}</strong>
+              </div>
+              <span style={{ fontSize: 11, fontWeight: 700, color: BRAND.light }}>
+                {myMatch.match_label || poolName || 'Matchplay'}
+              </span>
+            </>
+          ) : (
+            <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+              ⏸️ Bye week — no match scheduled for you this round
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Matchplay completed result */}
+      {isMatchplay && myMatch?.status === 'complete' ? (
+        <div style={{
+          background: 'rgba(74,222,128,0.06)', border: '1px solid rgba(74,222,128,0.15)',
+          borderRadius: 10, padding: '10px 14px',
+          display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+        }}>
+          <span style={{ fontSize: 13, color: 'var(--text-secondary)' }}>Match Result</span>
+          <span style={{
+            fontSize: 14, fontWeight: 800, fontFamily: "'Syne', sans-serif",
+            color: myMatch.is_halved ? '#fbbf24' : myMatch.winner_id === opponent?.id ? '#f87171' : '#4ade80',
+          }}>
+            {myMatch.is_halved
+              ? 'Halved'
+              : `${myMatch.winner_id === opponent?.id ? 'Lost' : 'Won'} (${myMatch.result_summary || 'Complete'})`}
+          </span>
+        </div>
+      ) : myScore ? (
         <div style={{
           background: 'rgba(74,222,128,0.06)', border: '1px solid rgba(74,222,128,0.15)',
           borderRadius: 10, padding: '10px 14px',
@@ -52,20 +100,22 @@ const RoundCard = ({ round, index, course, myScore, isAdmin, onStart, onStatusCh
           </div>
         </div>
       ) : status === 'active' ? (
-        <button onClick={() => onStart(round)} style={{
-          width: '100%', padding: '12px', borderRadius: 12,
-          background: `linear-gradient(135deg, ${BRAND.primary}, ${BRAND.accent})`,
-          border: '1px solid rgba(74,222,128,0.3)',
-          color: 'var(--text-primary)', fontFamily: "'Syne', sans-serif", fontSize: 14, fontWeight: 700,
-          cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
-        }}>
-          <Play size={15} fill="currentColor" /> Score This Round
-        </button>
+        (!isMatchplay || myMatch) && (
+          <button onClick={() => onStart(round, myMatch)} style={{
+            width: '100%', padding: '12px', borderRadius: 12,
+            background: `linear-gradient(135deg, ${BRAND.primary}, ${BRAND.accent})`,
+            border: '1px solid rgba(74,222,128,0.3)',
+            color: 'var(--text-primary)', fontFamily: "'Syne', sans-serif", fontSize: 14, fontWeight: 700,
+            cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
+          }}>
+            <Play size={15} fill="currentColor" /> {isMatchplay ? 'Score This Match' : 'Score This Round'}
+          </button>
+        )
       ) : status === 'complete' ? (
         <div style={{ fontSize: 13, color: 'var(--text-muted)', textAlign: 'center', padding: '4px 0' }}>
           No score recorded for you this round
         </div>
-      ) : null /* upcoming — admin controls below handle opening */}
+      ) : null}
 
       {isAdmin && status !== 'complete' && (
         <div style={{ display: 'flex', gap: 6, marginTop: 10 }}>
@@ -97,7 +147,91 @@ const RoundCard = ({ round, index, course, myScore, isAdmin, onStart, onStatusCh
   );
 };
 
-// ─── LEADERBOARD TABLE ────────────────────────────────────────────────────────
+// ─── POOL STANDINGS TABLE (MATCHPLAY) ─────────────────────────────────────────
+const PoolStandingsTable = ({ poolStandings }) => {
+  if (!poolStandings || poolStandings.length === 0) {
+    return <EmptyState icon="🏊" title="No pools created yet" subtitle="Pools and standings will appear once the admin sets up the draw" />;
+  }
+
+  return (
+    <div>
+      {poolStandings.map(({ pool, standings }) => (
+        <div key={pool.id} style={{ marginBottom: 20 }}>
+          <div style={{
+            fontSize: 13, fontWeight: 800, color: BRAND.light,
+            fontFamily: "'Syne', sans-serif", marginBottom: 8, paddingLeft: 2,
+          }}>
+            {pool.name}
+          </div>
+          <div style={{
+            background: 'var(--bg-card)', border: '1px solid var(--border)',
+            borderRadius: 14, overflow: 'hidden',
+          }}>
+            <div style={{
+              display: 'grid', gridTemplateColumns: '24px 1fr 28px 28px 28px 36px 40px',
+              gap: 4, padding: '9px 12px', borderBottom: '1px solid var(--border)',
+            }}>
+              {['#', 'Player', 'P', 'W', 'L', '+/-', 'Pts'].map(h => (
+                <div key={h} style={{
+                  fontSize: 10, fontWeight: 700, color: 'var(--text-muted)',
+                  textTransform: 'uppercase', letterSpacing: 0.8,
+                  textAlign: h === 'Player' ? 'left' : 'center',
+                }}>
+                  {h}
+                </div>
+              ))}
+            </div>
+            {standings.map((row, idx) => {
+              const posColors = ['#fbbf24', 'var(--text-secondary)', '#cd7f32'];
+              return (
+                <div key={row.playerId} style={{
+                  display: 'grid', gridTemplateColumns: '24px 1fr 28px 28px 28px 36px 40px',
+                  gap: 4, padding: '11px 12px', alignItems: 'center',
+                  borderBottom: idx < standings.length - 1 ? '1px solid var(--border)' : 'none',
+                  background: idx === 0 ? 'rgba(251,191,36,0.04)' : 'transparent',
+                }}>
+                  <div style={{
+                    fontSize: 12, fontWeight: 800,
+                    color: idx < 3 ? posColors[idx] : 'var(--text-muted)',
+                    fontFamily: "'Syne', sans-serif",
+                  }}>
+                    {idx + 1}
+                  </div>
+                  <div style={{
+                    fontSize: 13, fontWeight: 600, color: 'var(--text-primary)',
+                    overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                  }}>
+                    {formatName(row.player?.name || 'Unknown')}
+                  </div>
+                  <div style={{ textAlign: 'center', fontSize: 12, color: 'var(--text-secondary)' }}>{row.played}</div>
+                  <div style={{ textAlign: 'center', fontSize: 12, color: '#4ade80', fontWeight: 600 }}>{row.wins}</div>
+                  <div style={{ textAlign: 'center', fontSize: 12, color: 'var(--text-secondary)' }}>{row.losses}</div>
+                  <div style={{
+                    textAlign: 'center', fontSize: 12, fontWeight: 700,
+                    color: row.holeDiff > 0 ? '#4ade80' : row.holeDiff < 0 ? '#f87171' : 'var(--text-muted)',
+                  }}>
+                    {row.holeDiff > 0 ? `+${row.holeDiff}` : row.holeDiff}
+                  </div>
+                  <div style={{
+                    textAlign: 'center', fontSize: 14, fontWeight: 800,
+                    color: BRAND.light, fontFamily: "'Syne', sans-serif",
+                  }}>
+                    {row.points}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      ))}
+      <div style={{ fontSize: 11, color: 'var(--text-muted)', textAlign: 'center', marginTop: 6 }}>
+        Win = 2 pts · Halve = 1 pt · Tiebreaker: Net hole differential
+      </div>
+    </div>
+  );
+};
+
+// ─── LEADERBOARD TABLE (STROKEPLAY) ───────────────────────────────────────────
 const LeaderboardTable = ({ entries, countRounds, totalRounds }) => {
   if (entries.length === 0) {
     return <EmptyState icon="📊" title="No scores yet" subtitle="Scores will appear here once rounds are submitted" />;
@@ -156,11 +290,7 @@ const LeaderboardTable = ({ entries, countRounds, totalRounds }) => {
 };
 
 // ─── ROUND RESULTS ────────────────────────────────────────────────────────────
-const RoundResults = ({ round, roundScores, players, course, onBack }) => {
-  const pars = course ? parsToArray(
-    typeof course.pars === 'string' ? JSON.parse(course.pars) : course.pars,
-    round.starting_hole, round.total_holes
-  ) : [];
+const RoundResults = ({ round, roundScores, roundMatches, pools, players, course, isMatchplay, onBack }) => {
   const sorted = [...roundScores].sort((a, b) => a.vs_par - b.vs_par);
 
   return (
@@ -172,7 +302,44 @@ const RoundResults = ({ round, roundScores, players, course, onBack }) => {
           <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{formatDate(round.scheduled_date)} · {course?.name}</div>
         </div>
       </div>
-      {sorted.length === 0 ? (
+
+      {isMatchplay ? (
+        roundMatches.length === 0 ? (
+          <EmptyState icon="⚔️" title="No matches scheduled" subtitle="No matchplay fixtures found for this round" />
+        ) : (
+          <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 14, overflow: 'hidden' }}>
+            {roundMatches.map((m, i) => {
+              const p1 = players.find(p => p.id === m.player1_id);
+              const p2 = players.find(p => p.id === m.player2_id);
+              const pool = pools.find(pl => pl.id === m.pool_id);
+              return (
+                <div key={m.id} style={{
+                  padding: '12px 14px',
+                  borderBottom: i < roundMatches.length - 1 ? '1px solid var(--border)' : 'none',
+                }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                    <span style={{ fontSize: 11, fontWeight: 700, color: BRAND.light }}>
+                      {m.match_label || pool?.name || 'Matchplay'}
+                    </span>
+                    <span style={{ fontSize: 11, color: m.status === 'complete' ? '#4ade80' : 'var(--text-muted)' }}>
+                      {m.status === 'complete' ? (m.result_summary || 'Complete') : 'Scheduled'}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: 14, color: 'var(--text-primary)' }}>
+                    <strong style={{ color: m.winner_id === m.player1_id ? '#fbbf24' : 'var(--text-primary)' }}>
+                      {formatName(p1?.name || 'TBD')}
+                    </strong>
+                    {' vs '}
+                    <strong style={{ color: m.winner_id === m.player2_id ? '#fbbf24' : 'var(--text-primary)' }}>
+                      {formatName(p2?.name || 'TBD')}
+                    </strong>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )
+      ) : sorted.length === 0 ? (
         <EmptyState icon="📋" title="No scores yet" subtitle="Scores will appear here once submitted" />
       ) : (
         <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 14, overflow: 'hidden' }}>
@@ -310,10 +477,9 @@ const CasualRoundPicker = ({ courses, onStart, onBack }) => {
   );
 };
 
-
 // ─── LIVE LEADERBOARD ─────────────────────────────────────────────────────────
 const LiveLeaderboard = ({ rounds, courses, players, currentUser }) => {
-  const [liveData, setLiveData] = useState({}); // roundId → { scores, lastUpdated }
+  const [liveData, setLiveData] = useState({});
   const [expanded, setExpanded] = useState(null);
   const [batterySave, setBatterySave] = useState(false);
   const intervalRef = useRef(null);
@@ -372,8 +538,6 @@ const LiveLeaderboard = ({ rounds, courses, players, currentUser }) => {
         const roundScores = liveData[round.id]?.scores || [];
         const lastUpdated = liveData[round.id]?.lastUpdated;
 
-        // Build live standings — include players with scores AND players who haven't started
-        const scoredPlayerIds = new Set(roundScores.map(s => s.player_id));
         const entries = roundScores.map(s => {
           const player = players.find(p => p.id === s.player_id);
           const holes = Array.isArray(s.scores) ? s.scores : (s.scores ? JSON.parse(s.scores) : []);
@@ -381,7 +545,6 @@ const LiveLeaderboard = ({ rounds, courses, players, currentUser }) => {
           const holesThru = playedHoles.length;
           const submitted = !!s.submitted_at && holesThru >= pars.length;
 
-          // Live vs par from actual hole scores
           let liveVsPar = 0;
           playedHoles.forEach((strokes, i) => { liveVsPar += strokes - (pars[i] ?? 3); });
 
@@ -392,7 +555,6 @@ const LiveLeaderboard = ({ rounds, courses, players, currentUser }) => {
             isMe: s.player_id === currentUser.id,
           };
         }).sort((a, b) => {
-          // Finished players first by score, then in-progress by holes played
           if (a.submitted && !b.submitted) return -1;
           if (!a.submitted && b.submitted) return 1;
           if (a.liveVsPar !== b.liveVsPar) return a.liveVsPar - b.liveVsPar;
@@ -403,7 +565,6 @@ const LiveLeaderboard = ({ rounds, courses, players, currentUser }) => {
 
         return (
           <div key={round.id} style={{ marginBottom: 16 }}>
-            {/* Round header */}
             <div style={{
               background: 'rgba(74,222,128,0.06)', border: '1px solid rgba(74,222,128,0.15)',
               borderRadius: isExpanded ? '14px 14px 0 0' : 14, padding: '12px 16px',
@@ -430,7 +591,6 @@ const LiveLeaderboard = ({ rounds, courses, players, currentUser }) => {
                 background: 'var(--bg-card)', border: '1px solid rgba(74,222,128,0.1)',
                 borderTop: 'none', borderRadius: '0 0 14px 14px', overflow: 'hidden',
               }}>
-                {/* Column headers */}
                 <div style={{
                   display: 'grid', gridTemplateColumns: '28px 1fr 52px 48px 56px',
                   gap: 4, padding: '8px 14px',
@@ -454,11 +614,9 @@ const LiveLeaderboard = ({ rounds, courses, players, currentUser }) => {
                       borderBottom: i < entries.length - 1 ? '1px solid var(--border)' : 'none',
                       background: entry.isMe ? 'rgba(74,222,128,0.04)' : 'transparent',
                     }}>
-                      {/* Position */}
                       <div style={{ fontSize: 12, fontWeight: 800, color: i < 3 ? ['#fbbf24','var(--text-secondary)','#cd7f32'][i] : 'var(--text-muted)', fontFamily: "'Syne', sans-serif", textAlign: 'center' }}>
                         {i + 1}
                       </div>
-                      {/* Name */}
                       <div>
                         <div style={{ fontSize: 13, fontWeight: entry.isMe ? 700 : 500, color: entry.isMe ? BRAND.light : 'var(--text-primary)' }}>
                           {formatName(entry.player?.name || 'Unknown')}
@@ -468,15 +626,12 @@ const LiveLeaderboard = ({ rounds, courses, players, currentUser }) => {
                           <div style={{ fontSize: 10, color: '#4ade80', marginTop: 1 }}>✓ Finished</div>
                         )}
                       </div>
-                      {/* Thru */}
                       <div style={{ textAlign: 'center', fontSize: 12, color: 'var(--text-secondary)' }}>
                         {entry.submitted ? 'F' : entry.holesThru === 0 ? '-' : entry.holesThru}
                       </div>
-                      {/* Strokes */}
                       <div style={{ textAlign: 'center', fontSize: 12, color: 'var(--text-secondary)' }}>
                         {entry.holesThru > 0 ? entry.totalStrokes : '-'}
                       </div>
-                      {/* Vs par */}
                       <div style={{ textAlign: 'center', fontSize: 14, fontWeight: 800, color: entry.holesThru > 0 ? vsParColor(entry.liveVsPar) : 'var(--text-muted)', fontFamily: "Arial, sans-serif" }}>
                         {entry.holesThru > 0 ? vsParLabel(entry.liveVsPar) : '-'}
                       </div>
@@ -484,7 +639,6 @@ const LiveLeaderboard = ({ rounds, courses, players, currentUser }) => {
                   ))
                 )}
 
-                {/* Refresh / battery save footer */}
                 <div style={{ padding: '10px 14px', borderTop: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <button onClick={(e) => { e.stopPropagation(); setBatterySave(b => !b); }} style={{
                     padding: '5px 12px', borderRadius: 8, fontSize: 11, fontWeight: 700,
@@ -519,11 +673,15 @@ export const MatchesPage = ({ currentUser, isAdmin, courses, tournaments, player
   const [activeTab, setActiveTab] = useState(initialTab || 'rounds');
   const [rounds, setRounds] = useState([]);
   const [roundScores, setRoundScores] = useState([]);
+  const [matches, setMatches] = useState([]);
+  const [pools, setPools] = useState([]);
+  const [poolPlayers, setPoolPlayers] = useState([]);
   const [activeTournament, setActiveTournament] = useState(null);
   const [loading, setLoading] = useState(true);
   const [scoringRound, setScoringRound] = useState(null);
   const [scoringCourse, setScoringCourse] = useState(null);
-  const [scoringFormat, setScoringFormat] = useState('strokeplay'); // strokeplay | matchplay
+  const [scoringMatch, setScoringMatch] = useState(null);
+  const [scoringFormat, setScoringFormat] = useState('strokeplay');
   const [savedDraft, setSavedDraft] = useState(() => {
     const spDrafts = listDrafts().map(d => ({ ...d, scoringFormat: 'strokeplay' }));
     const mpDrafts = listMPDrafts().map(d => ({ ...d, scoringFormat: 'matchplay' }));
@@ -534,7 +692,6 @@ export const MatchesPage = ({ currentUser, isAdmin, courses, tournaments, player
   const [showCasualPicker, setShowCasualPicker] = useState(false);
   const [localTournaments, setLocalTournaments] = useState(tournaments || []);
 
-  // Use stable key to avoid re-running when parent re-renders with new array reference
   const tournamentsKey = (tournaments || []).map(t => t.id + t.status).join(',');
   useEffect(() => {
     const visible = (tournaments || []).filter(t => isAdmin || t.status !== 'draft');
@@ -553,11 +710,24 @@ export const MatchesPage = ({ currentUser, isAdmin, courses, tournaments, player
     if (!activeTournament) { setLoading(false); return; }
     setLoading(true);
     try {
-      const { data: roundsData } = await supabase
-        .from('rounds')
-        .select('*')
-        .eq('tournament_id', activeTournament.id)
-        .order('scheduled_date');
+      const [{ data: roundsData }, { data: matchData }, { data: poolData }] = await Promise.all([
+        supabase.from('rounds').select('*').eq('tournament_id', activeTournament.id).order('scheduled_date'),
+        supabase.from('matches').select('*').eq('tournament_id', activeTournament.id),
+        supabase.from('pools').select('*').eq('tournament_id', activeTournament.id).order('name'),
+      ]);
+
+      setMatches(matchData || []);
+      setPools(poolData || []);
+
+      if (poolData && poolData.length > 0) {
+        const { data: ppData } = await supabase
+          .from('pool_players')
+          .select('*')
+          .in('pool_id', poolData.map(p => p.id));
+        setPoolPlayers(ppData || []);
+      } else {
+        setPoolPlayers([]);
+      }
 
       if (roundsData && roundsData.length > 0) {
         setRounds(roundsData);
@@ -593,8 +763,10 @@ export const MatchesPage = ({ currentUser, isAdmin, courses, tournaments, player
       || { id: savedDraft.roundId, course_id: savedDraft.courseId, total_holes: savedDraft.totalHoles || holeCount, starting_hole: savedDraft.startingHole || 1, status: 'active' };
     const course = courses.find(c => c.id === savedDraft.courseId)
       || { id: savedDraft.courseId, name: savedDraft.courseName || 'Unknown', pars: {} };
+    const scheduledMatch = matches.find(m => m.round_id === round.id && (m.player1_id === currentUser.id || m.player2_id === currentUser.id)) || null;
     setScoringFormat(savedDraft.scoringFormat || 'strokeplay');
     setScoringCourse(course);
+    setScoringMatch(scheduledMatch);
     setScoringRound(round);
   };
 
@@ -609,17 +781,19 @@ export const MatchesPage = ({ currentUser, isAdmin, courses, tournaments, player
   const handleScoringComplete = () => {
     setScoringRound(null);
     setScoringCourse(null);
+    setScoringMatch(null);
     setSavedDraft(null);
     loadData();
     onDataChanged?.();
   };
 
-  const handleStartRound = (round) => {
+  const handleStartRound = (round, scheduledMatch = null) => {
     const course = courses.find(c => c.id === round.course_id);
     const tournament = localTournaments.find(t => t.id === round.tournament_id);
-    const fmt = round.scoring_format || (tournament?.format === 'matchplay' ? 'matchplay' : 'strokeplay');
+	 const fmt = round.scoring_format || (tournament?.format === 'matchplay' ? 'matchplay' : 'strokeplay');
     setScoringFormat(fmt);
     setScoringCourse(course);
+    setScoringMatch(scheduledMatch);
     setScoringRound(round);
   };
 
@@ -627,11 +801,14 @@ export const MatchesPage = ({ currentUser, isAdmin, courses, tournaments, player
     setShowCasualPicker(false);
     setScoringFormat(format);
     setScoringCourse(course);
+    setScoringMatch(null);
     setScoringRound(round);
   };
 
+  const isMatchplay = activeTournament?.format === 'matchplay';
   const countRounds = activeTournament?.count_rounds || 6;
   const leaderboard = buildLeaderboard(roundScores, players || [], countRounds);
+  const poolStandings = isMatchplay ? calculatePoolStandings(pools, poolPlayers, matches, players || []) : [];
 
   // Scoring view
   if (scoringRound && scoringCourse) {
@@ -640,9 +817,10 @@ export const MatchesPage = ({ currentUser, isAdmin, courses, tournaments, player
       course: scoringCourse,
       allPlayers: players || [],
       currentUser,
+      scheduledMatch: scoringMatch,
       onComplete: handleScoringComplete,
       updateUser,
-      onBack: () => { setScoringRound(null); setScoringCourse(null); },
+      onBack: () => { setScoringRound(null); setScoringCourse(null); setScoringMatch(null); },
     };
     return (
       <div style={pageStyle}>
@@ -675,12 +853,18 @@ export const MatchesPage = ({ currentUser, isAdmin, courses, tournaments, player
   if (viewingRound) {
     const course = courses.find(c => c.id === viewingRound.course_id);
     const scores = roundScores.filter(s => s.round_id === viewingRound.id);
+    const rMatches = matches.filter(m => m.round_id === viewingRound.id);
     return (
       <div style={pageStyle}>
         <div style={{ paddingTop: 52 }}>
           <RoundResults
-            round={viewingRound} roundScores={scores}
-            players={players || []} course={course}
+            round={viewingRound}
+            roundScores={scores}
+            roundMatches={rMatches}
+            pools={pools}
+            players={players || []}
+            course={course}
+            isMatchplay={isMatchplay}
             onBack={() => setViewingRound(null)}
           />
         </div>
@@ -703,7 +887,7 @@ export const MatchesPage = ({ currentUser, isAdmin, courses, tournaments, player
             onDataChanged={() => { loadData(); onDataChanged?.(); }}
           />
         </div>
-        <SubTabBar activeTab={activeTab} setActiveTab={setActiveTab} isAdmin={isAdmin} />
+        <SubTabBar activeTab={activeTab} setActiveTab={setActiveTab} isAdmin={isAdmin} isMatchplay={isMatchplay} />
         <GlobalStyles />
       </div>
     );
@@ -753,14 +937,14 @@ export const MatchesPage = ({ currentUser, isAdmin, courses, tournaments, player
       </div>
 
       {/* Sub-tabs */}
-      <SubTabBar activeTab={activeTab} setActiveTab={setActiveTab} isAdmin={isAdmin} />
+      <SubTabBar activeTab={activeTab} setActiveTab={setActiveTab} isAdmin={isAdmin} isMatchplay={isMatchplay} />
 
       {/* Content */}
       <div style={{ maxWidth: 520, margin: '0 auto', padding: '20px 20px 0' }}>
         {/* Draft resume banner */}
         {savedDraft && !scoringRound && (
           <div style={{
-            margin: '12px 20px 0', padding: '12px 16px', borderRadius: 14,
+            margin: '12px 0 16px', padding: '12px 16px', borderRadius: 14,
             background: 'rgba(251,191,36,0.1)', border: '1px solid rgba(251,191,36,0.25)',
             display: 'flex', alignItems: 'center', gap: 12,
           }}>
@@ -798,36 +982,51 @@ export const MatchesPage = ({ currentUser, isAdmin, courses, tournaments, player
             ) : (
               <>
                 {(() => {
-                  // Non-admins: only show active + complete rounds
                   const visibleRounds = isAdmin ? rounds : rounds.filter(r => r.status === 'active' || r.status === 'complete');
                   const scheduledCount = isAdmin ? 0 : rounds.filter(r => r.status === 'upcoming').length;
                   return (<>
-                    {visibleRounds.map((round, i) => {
+                    {visibleRounds.map((round) => {
                       const course = courses.find(c => c.id === round.course_id);
                       const myScore = roundScores.find(s => s.round_id === round.id && s.player_id === currentUser.id);
+                      const myMatch = isMatchplay
+                        ? matches.find(m => m.round_id === round.id && (m.player1_id === currentUser.id || m.player2_id === currentUser.id))
+                        : null;
+                      const opponentId = myMatch
+                        ? (myMatch.player1_id === currentUser.id ? myMatch.player2_id : myMatch.player1_id)
+                        : null;
+                      const opponent = opponentId ? (players || []).find(p => p.id === opponentId) : null;
+                      const poolName = myMatch?.pool_id ? pools.find(p => p.id === myMatch.pool_id)?.name : null;
+
                       return (
                         <div key={round.id}>
                           <RoundCard
-                            round={round} index={rounds.indexOf(round)} course={course} myScore={myScore}
+                            round={round}
+                            index={rounds.indexOf(round)}
+                            course={course}
+                            myScore={myScore}
                             isAdmin={isAdmin}
+                            isMatchplay={isMatchplay}
+                            myMatch={myMatch}
+                            opponent={opponent}
+                            poolName={poolName}
                             onStart={handleStartRound}
                             onStatusChange={handleRoundStatusChange}
                           />
-                    {round.status === 'complete' && (
-                      <button
-                        onClick={() => setViewingRound(round)}
-                        style={{
-                          width: '100%', marginTop: -4, marginBottom: 14,
-                          padding: '8px', borderRadius: '0 0 12px 12px',
-                          background: 'var(--bg-input)', border: '1px solid var(--border)',
-                          borderTop: 'none', color: 'var(--text-muted)',
-                          fontFamily: "'DM Sans', sans-serif", fontSize: 12,
-                          cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4,
-                        }}
-                      >
-                        View results <ChevronRight size={12} />
-                      </button>
-                    )}
+                          {round.status === 'complete' && (
+                            <button
+                              onClick={() => setViewingRound(round)}
+                              style={{
+                                width: '100%', marginTop: -4, marginBottom: 14,
+                               padding: '8px', borderRadius: '0 0 12px 12px',
+                                background: 'var(--bg-input)', border: '1px solid var(--border)',
+                                borderTop: 'none', color: 'var(--text-muted)',
+                                fontFamily: "'DM Sans', sans-serif", fontSize: 12,
+                                cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4,
+                              }}
+                            >
+                              View results <ChevronRight size={12} />
+                            </button>
+                          )}
                         </div>
                       );
                     })}
@@ -876,14 +1075,17 @@ export const MatchesPage = ({ currentUser, isAdmin, courses, tournaments, player
         {activeTab === 'leaderboard' && (
           <>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-              <SectionLabel>Season Standings</SectionLabel>
-              {activeTournament && (
+              <SectionLabel>{isMatchplay ? 'Pool Standings' : 'Season Standings'}</SectionLabel>
+              {activeTournament && !isMatchplay && (
                 <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
                   Best {countRounds} of {rounds.length} rounds
                 </span>
               )}
             </div>
-            <LeaderboardTable entries={leaderboard} countRounds={countRounds} totalRounds={rounds.length} />
+            {isMatchplay
+              ? <PoolStandingsTable poolStandings={poolStandings} />
+              : <LeaderboardTable entries={leaderboard} countRounds={countRounds} totalRounds={rounds.length} />
+            }
           </>
         )}
       </div>
@@ -894,7 +1096,7 @@ export const MatchesPage = ({ currentUser, isAdmin, courses, tournaments, player
 };
 
 // ─── SUB-TAB BAR ─────────────────────────────────────────────────────────────
-const SubTabBar = ({ activeTab, setActiveTab, isAdmin }) => (
+const SubTabBar = ({ activeTab, setActiveTab, isAdmin, isMatchplay }) => (
   <div style={{
     display: 'flex', borderBottom: '1px solid var(--border)',
     background: 'var(--bg-nav)', maxWidth: 520, margin: '0 auto', overflowX: 'auto',
@@ -902,7 +1104,7 @@ const SubTabBar = ({ activeTab, setActiveTab, isAdmin }) => (
     {[
       { id: 'rounds', label: 'Rounds', icon: <Calendar size={14} /> },
       { id: 'live', label: '🔴 Live', icon: null },
-      { id: 'leaderboard', label: 'Leaderboard', icon: <Trophy size={14} /> },
+      { id: 'leaderboard', label: isMatchplay ? 'Pools' : 'Leaderboard', icon: <Trophy size={14} /> },
       ...(isAdmin ? [{ id: 'admin', label: 'Admin', icon: <Settings size={14} /> }] : []),
     ].map(tab => (
       <button key={tab.id} onClick={() => setActiveTab(tab.id)} style={{
@@ -927,7 +1129,7 @@ const pageStyle = {
 
 const GlobalStyles = () => (
   <style>{`
-    @import url('https://fonts.googleapis.com/css2?family=Syne:wght@700;800&family=DM+Sans:wght@400;500;600;700&display=swap');
+    @import url('https://googleapis.com');
     * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'DM Sans', sans-serif; } body { background: var(--bg-base); color: var(--text-primary); }
     button { font-family: 'DM Sans', sans-serif; }
     button:active { transform: scale(0.97); }
