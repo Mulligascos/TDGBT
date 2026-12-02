@@ -215,9 +215,6 @@ const MatchplayPoolsManager = ({ tournament, rounds, players, onRefresh, showToa
     const names = Array.from({ length: poolCount }, (_, i) => `Pool ${String.fromCharCode(65 + i)}`);
     const { data: createdPools, error: pErr } = await supabase
       .from('pools')
-    const names = Array.from({ length: poolCount }, (_, i) => `Pool ${String.fromCharCode(65 + i)}`);
-    const { data: createdPools, error: pErr } = await supabase
-      .from('pools')
       .insert(names.map(name => ({ tournament_id: tournament.id, name })))
       .select();
 
