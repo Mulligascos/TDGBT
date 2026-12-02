@@ -647,6 +647,26 @@ export const MatchPlayScorer = ({ round, course, allPlayers, currentUser, schedu
       const { error } = await supabase.from('round_scores').upsert(rows, { onConflict: 'round_id,player_id' });
       if (error) throw error;
 
+      // Update the tournament match record so pool standings & finals seeding update
+      if (scheduledMatch?.id) {
+        const winnerId = status.winner === 1 ? p1.id : status.winner === 2 ? p2.id : null;
+        const isP1Row = scheduledMatch.player1_id === p1.id;
+
+        const { error: matchErr } = await supabase
+          .from('matches')
+          .update({
+            winner_id: winnerId,
+            is_halved: status.winner === null,
+            status: 'complete',
+            result_summary: matchLabel(status),
+            p1_holes_won: isP1Row ? status.p1Holes : status.p2Holes,
+            p2_holes_won: isP1Row ? status.p2Holes : status.p1Holes,
+          })
+          .eq('id', scheduledMatch.id);
+
+        if (matchErr) throw matchErr;
+      }
+
       clearMPDraft(round.id, currentUser.id);
       setSavedRoundId(realRoundId);
       haptic('success');
