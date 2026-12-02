@@ -8,7 +8,7 @@ import {
   Users, Trophy, MapPin, Megaphone, FileText, Settings, Award, RotateCcw,
   Mail, Send, Clock, AlertCircle, Tag, BarChart2, UserPlus
 } from 'lucide-react';
-
+import { generatePoolSchedule, calculatePoolStandings, buildFinalsMatchups } from '../../utils/matchplayPools';
 
 // ─── RICH TEXT ────────────────────────────────────────────────────────────────
 // Lightweight markdown: **bold**, *italic*, bullet lists (- item), numbered lists, line breaks
@@ -193,8 +193,9 @@ const BackHeader = ({ title, onBack }) => (
   </div>
 );
 
+
 // ═══════════════════════════════════════════════════════════════════════════════
-// SECTION: TOURNAMENTS
+// SECTION: TOURNAMENTS & MATCHPLAY POOLS
 // ═══════════════════════════════════════════════════════════════════════════════
 
 const TournamentForm = ({ existing, courses, onSave, onBack }) => {
@@ -226,190 +227,398 @@ const TournamentForm = ({ existing, courses, onSave, onBack }) => {
   return (
     <div>
       <BackHeader title={existing ? 'Edit Tournament' : 'New Tournament'} onBack={onBack} />
-      <Field label="Name"><Inp value={form.name} onChange={e => f('name', e.target.value)} placeholder="e.g. Winter League 2026" /></Field>
-      <Field label="Format">
-        <Sel value={form.format} onChange={e => f('format', e.target.value)}>
-          <option value="strokeplay" style={{ background: 'var(--bg-nav)' }}>Stroke Play</option>
-          <option value="matchplay" style={{ background: 'var(--bg-nav)' }}>Match Play</option>
-          <option value="mixed" style={{ background: 'var(--bg-nav)' }}>Mixed</option>
-        </Sel>
-      </Field>
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-        <Field label="Start Date"><Inp type="date" value={form.start_date} onChange={e => f('start_date', e.target.value)} /></Field>
-        <Field label="End Date"><Inp type="date" value={form.end_date} onChange={e => f('end_date', e.target.value)} /></Field>
-      </div>
-      <Field label="Best rounds to count">
-        <Inp type="number" min={1} max={20} value={form.count_rounds} onChange={e => f('count_rounds', parseInt(e.target.value) || 6)} />
-      </Field>
-      <Field label="Status">
-        <Sel value={form.status} onChange={e => f('status', e.target.value)}>
-          <option value="draft" style={{ background: 'var(--bg-nav)' }}>🔒 Draft (admin only)</option>
-          <option value="upcoming" style={{ background: 'var(--bg-nav)' }}>Upcoming</option>
-          <option value="active" style={{ background: 'var(--bg-nav)' }}>Active</option>
-          <option value="complete" style={{ background: 'var(--bg-nav)' }}>Complete</option>
-        </Sel>
-      </Field>
-      <Field label="Description (optional)">
-        <textarea value={form.description} onChange={e => f('description', e.target.value)} placeholder="Short description..." rows={2} style={{ ...inputStyle, resize: 'vertical' }} />
-      </Field>
-      <ErrMsg msg={error} />
-      <Btn fullWidth onClick={handleSave} disabled={saving}><Check size={15} />{saving ? 'Saving...' : 'Save Tournament'}</Btn>
-    </div>
-  );
-};
+<Inp value={form.name} onChange={e => f('name', e.target.value)} placeholder="e.g. Winter League 2026" />
 
+<Sel value={form.format} onChange={e => f('format', e.target.value)}>
+<option value="strokeplay" style={{ background: 'var(--bg-nav)' }}>Stroke Play
+<option value="matchplay" style={{ background: 'var(--bg-nav)' }}>Match Play (Pools + Finals)
+<option value="mixed" style={{ background: 'var(--bg-nav)' }}>Mixed
+
+
+<div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+<Inp type="date" value={form.start_date} onChange={e => f('start_date', e.target.value)} />
+<Inp type="date" value={form.end_date} onChange={e => f('end_date', e.target.value)} />
+
+{form.format !== 'matchplay' && (
+
+<Inp type="number" min={1} max={20} value={form.count_rounds} onChange={e => f('count_rounds', parseInt(e.target.value) || 6)} />
+
+)}
+
+<Sel value={form.status} onChange={e => f('status', e.target.value)}>
+<option value="draft" style={{ background: 'var(--bg-nav)' }}>🔒 Draft (admin only)
+<option value="upcoming" style={{ background: 'var(--bg-nav)' }}>Upcoming
+<option value="active" style={{ background: 'var(--bg-nav)' }}>Active
+<option value="complete" style={{ background: 'var(--bg-nav)' }}>Complete
+
+
+
+<textarea value={form.description} onChange={e => f('description', e.target.value)} placeholder="Short description..." rows={2} style={{ ...inputStyle, resize: 'vertical' }} />
+
+
+{saving ? 'Saving...' : 'Save Tournament'}
+
+);
+};
 const RoundForm = ({ tournament, courses, existing, onSave, onBack }) => {
-  const [form, setForm] = useState({
-    course_id: existing?.course_id || courses[0]?.id || '',
-    scheduled_date: existing?.scheduled_date || '',
-    total_holes: existing?.total_holes || 18,
-    starting_hole: existing?.starting_hole || 1,
-    status: existing?.status || 'upcoming',
-    notes: existing?.notes || '',
-  });
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
-  const f = (k, v) => setForm(p => ({ ...p, [k]: v }));
-
-  const handleSave = async () => {
-    if (!form.scheduled_date || !form.course_id) { setError('Date and course are required.'); return; }
-    setSaving(true);
-    const payload = { tournament_id: tournament.id, course_id: form.course_id, scheduled_date: form.scheduled_date, total_holes: parseInt(form.total_holes), starting_hole: parseInt(form.starting_hole), status: form.status, notes: form.notes || null };
-    const { data, error: err } = existing
-      ? await supabase.from('rounds').update(payload).eq('id', existing.id).select().single()
-      : await supabase.from('rounds').insert(payload).select().single();
-    setSaving(false);
-    if (err) { setError(err.message); return; }
-    onSave(data);
-  };
-
-  return (
-    <div>
-      <BackHeader title={existing ? 'Edit Round' : `New Round — ${tournament.name}`} onBack={onBack} />
-      <Field label="Course">
-        <Sel value={form.course_id} onChange={e => f('course_id', e.target.value)}>
-          {courses.map(c => <option key={c.id} value={c.id} style={{ background: 'var(--bg-nav)' }}>{c.name}</option>)}
-        </Sel>
-      </Field>
-      <Field label="Date"><Inp type="date" value={form.scheduled_date} onChange={e => f('scheduled_date', e.target.value)} /></Field>
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-        <Field label="Holes">
-          <Sel value={form.total_holes} onChange={e => f('total_holes', e.target.value)}>
-            <option value={9} style={{ background: 'var(--bg-nav)' }}>9 holes</option>
-            <option value={18} style={{ background: 'var(--bg-nav)' }}>18 holes</option>
-          </Sel>
-        </Field>
-        <Field label="Starting Hole">
-          <Sel value={form.starting_hole} onChange={e => f('starting_hole', e.target.value)}>
-            {Array.from({ length: 10 }, (_, i) => <option key={i + 1} value={i + 1} style={{ background: 'var(--bg-nav)' }}>Hole {i + 1}</option>)}
-          </Sel>
-        </Field>
-      </div>
-      <Field label="Status">
-        <Sel value={form.status} onChange={e => f('status', e.target.value)}>
-          <option value="upcoming" style={{ background: 'var(--bg-nav)' }}>Upcoming</option>
-          <option value="active" style={{ background: 'var(--bg-nav)' }}>Active</option>
-          <option value="complete" style={{ background: 'var(--bg-nav)' }}>Complete</option>
-        </Sel>
-      </Field>
-      <Field label="Notes (optional)">
-        <Inp value={form.notes} onChange={e => f('notes', e.target.value)} placeholder="e.g. All members welcome" />
-      </Field>
-      <ErrMsg msg={error} />
-      <Btn fullWidth onClick={handleSave} disabled={saving}><Check size={15} />{saving ? 'Saving...' : 'Save Round'}</Btn>
-    </div>
-  );
+const [form, setForm] = useState({
+course_id: existing?.course_id || courses[0]?.id || '',
+scheduled_date: existing?.scheduled_date || '',
+total_holes: existing?.total_holes || 18,
+starting_hole: existing?.starting_hole || 1,
+status: existing?.status || 'upcoming',
+round_type: existing?.round_type || 'pool',
+notes: existing?.notes || '',
+});
+const [saving, setSaving] = useState(false);
+const [error, setError] = useState('');
+const f = (k, v) => setForm(p => ({ ...p, [k]: v }));
+const handleSave = async () => {
+if (!form.scheduled_date || !form.course_id) { setError('Date and course are required.'); return; }
+setSaving(true);
+const payload = {
+tournament_id: tournament.id,
+course_id: form.course_id,
+scheduled_date: form.scheduled_date,
+total_holes: parseInt(form.total_holes),
+starting_hole: parseInt(form.starting_hole),
+status: form.status,
+round_type: form.round_type,
+scoring_format: tournament.format === 'matchplay' ? 'matchplay' : 'strokeplay',
+notes: form.notes || null,
 };
-
-const TournamentsSection = ({ tournaments, rounds, courses, onRefresh, showToast }) => {
-  const [view, setView] = useState('list'); // list | new-t | edit-t | detail | new-r | edit-r
-  const [selected, setSelected] = useState(null);
-  const [selectedRound, setSelectedRound] = useState(null);
-  const [localT, setLocalT] = useState(tournaments);
-  const [localR, setLocalR] = useState(rounds);
-
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { setLocalT(tournaments); setLocalR(rounds); }, [
-    tournaments.map(t => t.id).join(','),
-    rounds.map(r => r.id).join(','),
-  ]);
-
-  const tRounds = (tid) => localR.filter(r => r.tournament_id === tid).sort((a, b) => new Date(a.scheduled_date) - new Date(b.scheduled_date));
-
-  if (view === 'new-t') return <TournamentForm courses={courses} onBack={() => setView('list')} onSave={t => { setLocalT(p => [t, ...p]); setView('list'); showToast('Tournament created'); onRefresh(); }} />;
-  if (view === 'edit-t' && selected) return <TournamentForm existing={selected} courses={courses} onBack={() => setView('detail')} onSave={t => { setLocalT(p => p.map(x => x.id === t.id ? t : x)); setSelected(t); setView('detail'); showToast('Tournament updated'); onRefresh(); }} />;
-  if (view === 'new-r' && selected) return <RoundForm tournament={selected} courses={courses} onBack={() => setView('detail')} onSave={r => { setLocalR(p => [...p, r]); setView('detail'); showToast('Round added'); onRefresh(); }} />;
-  if (view === 'edit-r' && selected && selectedRound) return <RoundForm tournament={selected} courses={courses} existing={selectedRound} onBack={() => setView('detail')} onSave={r => { setLocalR(p => p.map(x => x.id === r.id ? r : x)); setView('detail'); showToast('Round updated'); onRefresh(); }} />;
-
-  if (view === 'detail' && selected) {
-    const t = localT.find(x => x.id === selected.id) || selected;
-    const rs = tRounds(t.id);
-    return (
-      <div>
-        <BackHeader title={t.name} onBack={() => setView('list')} />
-        <div style={{ display: 'flex', gap: 8, marginBottom: 16, flexWrap: 'wrap' }}>
-          <Badge label={t.status} color={statusColor[t.status]} />
-          <Badge label={t.format} color="rgba(255,255,255,0.3)" />
-          {t.start_date && <Badge label={formatDate(t.start_date)} color="rgba(255,255,255,0.3)" />}
-        </div>
-        {t.description && <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginBottom: 16 }}>{t.description}</div>}
-        <div style={{ display: 'flex', gap: 8, marginBottom: 20 }}>
-          <Btn small variant="ghost" onClick={() => setView('edit-t')}><Edit2 size={13} /> Edit</Btn>
-          <Btn small variant="primary" onClick={() => setView('new-r')}><Plus size={13} /> Add Round</Btn>
-        </div>
-        <SectionHead>Rounds ({rs.length})</SectionHead>
-        {rs.length === 0 && <div style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 16 }}>No rounds yet</div>}
-        {rs.map(r => {
-          const c = courses.find(x => x.id === r.course_id);
-          return (
-            <Card key={r.id} onClick={() => { setSelectedRound(r); setView('edit-r'); }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <div>
-                  <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--text-primary)' }}>{c?.name || 'Unknown course'}</div>
-                  <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>{formatDate(r.scheduled_date)} · {r.total_holes} holes</div>
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <Badge label={r.status} color={statusColor[r.status]} />
-                  <ChevronRight size={15} color="var(--text-muted)" />
-                </div>
-              </div>
-            </Card>
-          );
-        })}
-      </div>
-    );
-  }
-
-  return (
-    <div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-        <SectionHead>Tournaments</SectionHead>
-        <Btn small onClick={() => setView('new-t')}><Plus size={13} /> New</Btn>
-      </div>
-      {localT.length === 0 && <div style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 16 }}>No tournaments yet</div>}
-      {localT.map(t => (
-        <Card key={t.id} onClick={() => { setSelected(t); setView('detail'); }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <div style={{ fontSize: 14, fontWeight: 700, color: t.status === 'draft' ? 'var(--text-muted)' : 'var(--text-primary)' }}>{t.name}</div>
-                {t.status === 'draft' && <span style={{ fontSize: 10, fontWeight: 700, color: '#94a3b8', background: 'rgba(148,163,184,0.12)', border: '1px solid rgba(148,163,184,0.25)', borderRadius: 4, padding: '1px 5px', textTransform: 'uppercase', letterSpacing: 0.5 }}>Draft</span>}
-              </div>
-              <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>
-                {t.format} · {tRounds(t.id).length} round{tRounds(t.id).length !== 1 ? 's' : ''}{t.start_date ? ` · ${formatDate(t.start_date)}` : ''}
-              </div>
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              {t.status !== 'draft' && <Badge label={t.status} color={statusColor[t.status]} />}
-              <ChevronRight size={15} color="var(--text-muted)" />
-            </div>
-          </div>
-        </Card>
-      ))}
-    </div>
-  );
+const { data, error: err } = existing
+? await supabase.from('rounds').update(payload).eq('id', existing.id).select().single()
+: await supabase.from('rounds').insert(payload).select().single();
+setSaving(false);
+if (err) { setError(err.message); return; }
+onSave(data);
 };
+return (
 
+<BackHeader title={existing ? 'Edit Round' : New Round — ${tournament.name}} onBack={onBack} />
+
+<Sel value={form.course_id} onChange={e => f('course_id', e.target.value)}>
+{courses.map(c => <option key={c.id} value={c.id} style={{ background: 'var(--bg-nav)' }}>{c.name})}
+
+
+<Inp type="date" value={form.scheduled_date} onChange={e => f('scheduled_date', e.target.value)} />
+<div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+
+<Sel value={form.total_holes} onChange={e => f('total_holes', e.target.value)}>
+<option value={9} style={{ background: 'var(--bg-nav)' }}>9 holes
+<option value={18} style={{ background: 'var(--bg-nav)' }}>18 holes
+
+
+
+<Sel value={form.starting_hole} onChange={e => f('starting_hole', e.target.value)}>
+{Array.from({ length: 10 }, (_, i) => <option key={i + 1} value={i + 1} style={{ background: 'var(--bg-nav)' }}>Hole {i + 1})}
+
+
+
+{tournament.format === 'matchplay' && (
+
+<Sel value={form.round_type} onChange={e => f('round_type', e.target.value)}>
+<option value="pool" style={{ background: 'var(--bg-nav)' }}>Pool Round (Rounds 1–12)
+<option value="finals" style={{ background: 'var(--bg-nav)' }}>🏆 Finals Round (Round 13)
+
+
+)}
+
+<Sel value={form.status} onChange={e => f('status', e.target.value)}>
+<option value="upcoming" style={{ background: 'var(--bg-nav)' }}>Upcoming
+<option value="active" style={{ background: 'var(--bg-nav)' }}>Active
+<option value="complete" style={{ background: 'var(--bg-nav)' }}>Complete
+
+
+
+<Inp value={form.notes} onChange={e => f('notes', e.target.value)} placeholder="e.g. All members welcome" />
+
+
+{saving ? 'Saving...' : 'Save Round'}
+
+);
+};
+// ─── MATCHPLAY POOLS & FIXTURES PANEL ─────────────────────────────────────────
+const MatchplayPoolsManager = ({ tournament, rounds, players, onRefresh, showToast }) => {
+const [pools, setPools] = useState([]);
+const [poolPlayers, setPoolPlayers] = useState([]);
+const [matches, setMatches] = useState([]);
+const [loading, setLoading] = useState(true);
+const [working, setWorking] = useState(false);
+const [poolCount, setPoolCount] = useState(3);
+const [addingToPool, setAddingToPool] = useState({}); // { [poolId]: playerId }
+const [viewingMatchesRound, setViewingMatchesRound] = useState(null);
+const loadMatchplayData = useCallback(async () => {
+setLoading(true);
+const [{ data: pData }, { data: mData }] = await Promise.all([
+supabase.from('pools').select('').eq('tournament_id', tournament.id).order('name'),
+supabase.from('matches').select('').eq('tournament_id', tournament.id),
+]);
+setPools(pData || []);
+setMatches(mData || []);
+if (pData && pData.length > 0) {
+const { data: ppData } = await supabase
+.from('pool_players')
+.select('*')
+.in('pool_id', pData.map(p => p.id));
+setPoolPlayers(ppData || []);
+} else {
+setPoolPlayers([]);
+}
+setLoading(false);
+}, [tournament.id]);
+useEffect(() => { loadMatchplayData(); }, [loadMatchplayData]);
+const activePlayers = (players || []).filter(p => (p.status || p.player_status) === 'Active');
+const assignedPlayerIds = new Set(poolPlayers.map(pp => pp.player_id));
+const unassignedPlayers = activePlayers.filter(p => !assignedPlayerIds.has(p.id));
+// Auto-create pools & snake-seed players by bag tag
+const handleAutoCreatePools = async () => {
+if (pools.length > 0 && !window.confirm('This will reset existing pools and scheduled matches for this tournament. Continue?')) {
+return;
+}
+setWorking(true);
+await supabase.from('matches').delete().eq('tournament_id', tournament.id);
+await supabase.from('pools').delete().eq('tournament_id', tournament.id);
+const names = Array.from({ length: poolCount }, (_, i) => Pool ${String.fromCharCode(65 + i)});
+const { data: createdPools, error: pErr } = await supabase
+.from('pools')
+.insert(names.map(name => ({ tournament_id: tournament.id, name })))
+.select();
+if (pErr || !createdPools) {
+showToast(pErr?.message || 'Error creating pools', 'error');
+setWorking(false);
+return;
+}
+const sortedByTag = [...activePlayers].sort((a, b) => (a.bagTag ?? 999) - (b.bagTag ?? 999));
+const assignments = [];
+sortedByTag.forEach((player, idx) => {
+const cycle = Math.floor(idx / poolCount);
+const pos = idx % poolCount;
+const poolIdx = cycle % 2 === 0 ? pos : (poolCount - 1 - pos);
+assignments.push({ pool_id: createdPools[poolIdx].id, player_id: player.id });
+});
+if (assignments.length > 0) {
+await supabase.from('pool_players').insert(assignments);
+}
+await loadMatchplayData();
+setWorking(false);
+showToast(Created ${poolCount} pools with ${sortedByTag.length} players);
+};
+// Add a single new pool manually
+const handleAddPool = async () => {
+const nextLetter = String.fromCharCode(65 + pools.length);
+setWorking(true);
+await supabase.from('pools').insert({ tournament_id: tournament.id, name: Pool ${nextLetter} });
+await loadMatchplayData();
+setWorking(false);
+showToast(Added Pool ${nextLetter});
+};
+// Add a player to a specific pool
+const handleAddPlayerToPool = async (poolId) => {
+const playerId = addingToPool[poolId];
+if (!playerId) return;
+setWorking(true);
+const { error } = await supabase.from('pool_players').insert({ pool_id: poolId, player_id: playerId });
+if (error) showToast(error.message, 'error');
+else {
+setAddingToPool(prev => ({ ...prev, [poolId]: '' }));
+await loadMatchplayData();
+showToast('Player added to pool');
+}
+setWorking(false);
+};
+// Remove a player from a pool
+const handleRemovePlayerFromPool = async (poolPlayerId) => {
+setWorking(true);
+await supabase.from('pool_players').delete().eq('id', poolPlayerId);
+await loadMatchplayData();
+setWorking(false);
+showToast('Player removed from pool');
+};
+// Move a player to another pool
+const handleMovePlayer = async (poolPlayerId, newPoolId) => {
+setWorking(true);
+await supabase.from('pool_players').update({ pool_id: newPoolId }).eq('id', poolPlayerId);
+await loadMatchplayData();
+setWorking(false);
+showToast('Player moved');
+};
+// Generate 12-round round-robin schedule across the first 12 pool rounds
+const handleGenerate12Rounds = async () => {
+const poolRounds = rounds.filter(r => r.round_type !== 'finals').slice(0, 12);
+if (poolRounds.length < 12) {
+showToast(Please add ${12 - poolRounds.length} more pool rounds first (${poolRounds.length}/12 scheduled), 'error');
+return;
+}
+if (pools.length === 0) {
+showToast('Create pools and assign players first', 'error');
+return;
+}
+const existingPoolMatches = matches.filter(m => m.pool_id);
+if (existingPoolMatches.length > 0 && !window.confirm('Regenerate all 12 pool rounds? Existing pool match results will be overwritten.')) {
+return;
+}
+setWorking(true);
+await supabase.from('matches').delete().eq('tournament_id', tournament.id).not('pool_id', 'is', null);
+const matchRows = [];
+pools.forEach(pool => {
+const pIds = poolPlayers.filter(pp => pp.pool_id === pool.id).map(pp => pp.player_id);
+const schedule = generatePoolSchedule(pIds, 12);
+schedule.forEach((roundPairings, roundIdx) => {
+const round = poolRounds[roundIdx];
+roundPairings.forEach(([p1, p2]) => {
+matchRows.push({
+tournament_id: tournament.id,
+round_id: round.id,
+pool_id: pool.id,
+player1_id: p1,
+player2_id: p2,
+status: 'scheduled',
+});
+});
+});
+});
+if (matchRows.length > 0) {
+const { error } = await supabase.from('matches').insert(matchRows);
+if (error) {
+showToast(error.message, 'error');
+setWorking(false);
+return;
+}
+}
+await loadMatchplayData();
+setWorking(false);
+showToast(Generated ${matchRows.length} matches across 12 rounds!);
+};
+// Generate Round 13 Finals matchups from pool standings
+const handleGenerateFinals = async () => {
+const finalsRound = rounds.find(r => r.round_type === 'finals') || rounds[12];
+if (!finalsRound) {
+showToast('Add a 13th round (or mark a round as Finals) first!', 'error');
+return;
+}
+if (matches.some(m => m.round_id === finalsRound.id) && !window.confirm('Regenerate Finals matchups?')) {
+return;
+}
+setWorking(true);
+await supabase.from('rounds').update({ round_type: 'finals' }).eq('id', finalsRound.id);
+await supabase.from('matches').delete().eq('round_id', finalsRound.id);
+const standings = calculatePoolStandings(pools, poolPlayers, matches, players || []);
+const matchups = buildFinalsMatchups(standings);
+const rows = matchups.map(m => ({
+tournament_id: tournament.id,
+round_id: finalsRound.id,
+pool_id: null,
+player1_id: m.player1_id,
+player2_id: m.player2_id,
+match_label: m.match_label,
+status: 'scheduled',
+}));
+if (rows.length > 0) {
+const { error } = await supabase.from('matches').insert(rows);
+if (error) {
+showToast(error.message, 'error');
+setWorking(false);
+return;
+}
+}
+await loadMatchplayData();
+onRefresh?.();
+setWorking(false);
+showToast(Generated ${rows.length} Finals matchups!);
+};
+if (loading) {
+return <div style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 16 }}>Loading pools & matches...;
+}
+const poolRoundsCount = rounds.filter(r => r.round_type !== 'finals').length;
+const finalsRound = rounds.find(r => r.round_type === 'finals') || rounds[12];
+const poolMatchesCount = matches.filter(m => m.pool_id).length;
+const finalsMatchesCount = finalsRound ? matches.filter(m => m.round_id === finalsRound.id).length : 0;
+return (
+<div style={{ marginTop: 22, marginBottom: 22 }}>
+Pools & Round-Robin Setup
+{/* Auto-seed pools card */}
+{/* Pool cards with manual add/move/remove */}
+{pools.map(pool => {
+const members = poolPlayers
+.filter(pp => pp.pool_id === pool.id)
+.map(pp => ({ ...pp, player: players.find(p => p.id === pp.player_id) }))
+.sort((a, b) => (a.player?.name || '').localeCompare(b.player?.name || ''));
+return (
+{members.length === 0 ? (
+) : (
+members.map(m => (
+))
+)}
+{unassignedPlayers.length > 0 && (
+)}
+);
+})}
+{/* Step 2 & 3: Generate 12-Round Schedule & Finals */}
+{matches.length > 0 && (
+)}
+);
+};
+const TournamentsSection = ({ tournaments, rounds, courses, players, onRefresh, showToast }) => {
+const [view, setView] = useState('list'); // list | new-t | edit-t | detail | new-r | edit-r
+const [selected, setSelected] = useState(null);
+const [selectedRound, setSelectedRound] = useState(null);
+const [localT, setLocalT] = useState(tournaments);
+const [localR, setLocalR] = useState(rounds);
+// eslint-disable-next-line react-hooks/exhaustive-deps
+useEffect(() => { setLocalT(tournaments); setLocalR(rounds); }, [
+tournaments.map(t => t.id).join(','),
+rounds.map(r => r.id).join(','),
+]);
+const tRounds = (tid) => localR.filter(r => r.tournament_id === tid).sort((a, b) => new Date(a.scheduled_date) - new Date(b.scheduled_date));
+if (view === 'new-t') return <TournamentForm courses={courses} onBack={() => setView('list')} onSave={t => { setLocalT(p => [t, ...p]); setView('list'); showToast('Tournament created'); onRefresh(); }} />;
+if (view === 'edit-t' && selected) return <TournamentForm existing={selected} courses={courses} onBack={() => setView('detail')} onSave={t => { setLocalT(p => p.map(x => x.id === t.id ? t : x)); setSelected(t); setView('detail'); showToast('Tournament updated'); onRefresh(); }} />;
+if (view === 'new-r' && selected) return <RoundForm tournament={selected} courses={courses} onBack={() => setView('detail')} onSave={r => { setLocalR(p => [...p, r]); setView('detail'); showToast('Round added'); onRefresh(); }} />;
+if (view === 'edit-r' && selected && selectedRound) return <RoundForm tournament={selected} courses={courses} existing={selectedRound} onBack={() => setView('detail')} onSave={r => { setLocalR(p => p.map(x => x.id === r.id ? r : x)); setView('detail'); showToast('Round updated'); onRefresh(); }} />;
+if (view === 'detail' && selected) {
+const t = localT.find(x => x.id === selected.id) || selected;
+const rs = tRounds(t.id);
+return (
+
+<BackHeader title={t.name} onBack={() => setView('list')} />
+<div style={{ display: 'flex', gap: 8, marginBottom: 16, flexWrap: 'wrap' }}>
+
+
+{t.start_date && }
+
+{t.description && <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginBottom: 16 }}>{t.description}}
+<div style={{ display: 'flex', gap: 8, marginBottom: 20 }}>
+<Btn small variant="ghost" onClick={() => setView('edit-t')}> Edit
+<Btn small variant="primary" onClick={() => setView('new-r')}> Add Round
+{/* Pools & Matchplay Generator (visible when tournament format is matchplay) */}
+{t.format === 'matchplay' && (
+
+)}
+Rounds ({rs.length})
+{rs.length === 0 && <div style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 16 }}>No rounds yet}
+{rs.map((r, idx) => {
+const c = courses.find(x => x.id === r.course_id);
+return (
+{ setSelectedRound(r); setView('edit-r'); }}>
+);
+})}
+
+);
+}
+return (
+
+<div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+Tournaments
+<Btn small onClick={() => setView('new-t')}> New
+
+{localT.length === 0 && <div style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 16 }}>No tournaments yet}
+{localT.map(t => (
+{ setSelected(t); setView('detail'); }}>
+))}
+
+);
+};
 // ═══════════════════════════════════════════════════════════════════════════════
 // SECTION: MEMBERS
 // ═══════════════════════════════════════════════════════════════════════════════
