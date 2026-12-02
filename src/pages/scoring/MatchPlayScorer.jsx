@@ -516,7 +516,7 @@ const MatchSummary = ({ p1, p2, p1Scores, p2Scores, pars, status, onConfirm, onB
 );
 
 // ─── MAIN ─────────────────────────────────────────────────────────────────────
-export const MatchPlayScorer = ({ round, course, allPlayers, currentUser, onComplete, onBack, updateUser }) => {
+export const MatchPlayScorer = ({ round, course, allPlayers, currentUser, scheduledMatch, onComplete, onBack, updateUser }) => {
   const pars = parsToArray(
     typeof course.pars === 'string' ? JSON.parse(course.pars) : course.pars,
     round.starting_hole, round.total_holes
@@ -525,14 +525,23 @@ export const MatchPlayScorer = ({ round, course, allPlayers, currentUser, onComp
 
   const existingDraft = loadMPDraft(round.id, currentUser.id);
 
+  // Resolve pre-assigned opponent from scheduledMatch if present
+  const scheduledOpponent = React.useMemo(() => {
+    if (!scheduledMatch || !allPlayers) return null;
+    const oppId = scheduledMatch.player1_id === currentUser.id
+      ? scheduledMatch.player2_id
+      : scheduledMatch.player1_id;
+    return allPlayers.find(p => p.id === oppId) || null;
+  }, [scheduledMatch, allPlayers, currentUser.id]);
+
   const [p1]    = useState(currentUser);
-  const [p2, setP2]   = useState(() => existingDraft?.p2 || null);
+  const [p2, setP2]   = useState(() => existingDraft?.p2 || scheduledOpponent || null);
   // scores keyed by player id, arrays of strokes (defaults to par)
   const [p1Scores, setP1Scores] = useState(() => existingDraft?.p1Scores || pars.map(p => p));
   const [p2Scores, setP2Scores] = useState(() => existingDraft?.p2Scores || pars.map(p => p));
   const [currentHole, setCurrentHole] = useState(() => existingDraft?.currentHole ?? 0);
   const [visitedHoles, setVisitedHoles] = useState(() => existingDraft?.visitedHoles ? new Set(existingDraft.visitedHoles) : new Set([0]));
-  const [view, setView]   = useState(() => existingDraft?.p2 ? 'scoring' : 'setup');
+  const [view, setView]   = useState(() => (existingDraft?.p2 || scheduledOpponent) ? 'scoring' : 'setup');
   const [playoffPar, setPlayoffPar] = useState(() => existingDraft?.playoffPar ?? 3);
   const [showAddPlayer, setShowAddPlayer] = useState(false);
   const [submitting, setSubmitting]   = useState(false);
