@@ -32,7 +32,9 @@ export default function App() {
     currentUser, players: loginPlayers, isLoadingPlayers,
     loginError, setLoginError,
     login, logout, updateUser, isAdmin,
+    recoveryMode, requestPinReset, completePinReset,
   } = useAuth();
+
 
   const { banners, dismiss: dismissBanner } = useAppBanners(currentUser);
 
