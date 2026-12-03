@@ -1,3 +1,191 @@
+import React, { useState, useEffect, useCallback } from 'react';
+import { supabase } from '../../supabaseClient';
+import { BingoAdminSection } from '../BingoPage';
+import { BRAND, formatName, formatDate } from '../../utils';
+import { Toast, Badge } from '../../components/ui';
+import {
+  ChevronLeft, ChevronRight, Plus, Check, X, Edit2, Trash2,
+  Users, Trophy, MapPin, Megaphone, FileText, Settings, Award, RotateCcw,
+  Mail, Send, Clock, AlertCircle, Tag, BarChart2, UserPlus
+} from 'lucide-react';
+import { generatePoolSchedule, calculatePoolStandings, buildFinalsMatchups } from '../../utils/matchplayPools';
+
+// ─── RICH TEXT ────────────────────────────────────────────────────────────────
+const renderMarkdown = (text) => {
+  if (!text) return null;
+  const lines = text.split('\n');
+  const elements = [];
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (/^[-*] /.test(line)) {
+      const items = [];
+      while (i < lines.length && /^[-*] /.test(lines[i])) {
+        items.push(lines[i].replace(/^[-*] /, ''));
+        i++;
+      }
+      elements.push(
+        <ul key={i} style={{ paddingLeft: 18, margin: '4px 0' }}>
+          {items.map((item, j) => <li key={j} style={{ marginBottom: 2 }}>{inlineMarkdown(item)}</li>)}
+        </ul>
+      );
+      continue;
+    }
+    if (/^\d+\. /.test(line)) {
+      const items = [];
+      while (i < lines.length && /^\d+\. /.test(lines[i])) {
+        items.push(lines[i].replace(/^\d+\. /, ''));
+        i++;
+      }
+      elements.push(
+        <ol key={i} style={{ paddingLeft: 18, margin: '4px 0' }}>
+          {items.map((item, j) => <li key={j} style={{ marginBottom: 2 }}>{inlineMarkdown(item)}</li>)}
+        </ol>
+      );
+      continue;
+    }
+    if (line.trim() === '') {
+      elements.push(<div key={i} style={{ height: 6 }} />);
+    } else {
+      elements.push(<div key={i}>{inlineMarkdown(line)}</div>);
+    }
+    i++;
+  }
+  return elements;
+};
+
+const inlineMarkdown = (text) => {
+  const parts = text.split(/(\*\*[^*]+\*\*|\*[^*]+\*)/g);
+  return parts.map((part, i) => {
+    if (part.startsWith('**') && part.endsWith('**'))
+      return <strong key={i}>{part.slice(2, -2)}</strong>;
+    if (part.startsWith('*') && part.endsWith('*'))
+      return <em key={i}>{part.slice(1, -1)}</em>;
+    return part;
+  });
+};
+
+const RichTextToolbar = ({ value, onChange, textareaRef }) => {
+  const wrap = (before, after, placeholder) => {
+    const el = textareaRef.current;
+    if (!el) return;
+    const start = el.selectionStart;
+    const end   = el.selectionEnd;
+    const sel   = value.slice(start, end) || placeholder;
+    const next  = value.slice(0, start) + before + sel + after + value.slice(end);
+    onChange(next);
+    setTimeout(() => {
+      el.focus();
+      el.setSelectionRange(start + before.length, start + before.length + sel.length);
+    }, 0);
+  };
+
+  const insertList = (prefix) => {
+    const el = textareaRef.current;
+    if (!el) return;
+    const start = el.selectionStart;
+    const lineStart = value.lastIndexOf('\n', start - 1) + 1;
+    const next = value.slice(0, lineStart) + prefix + value.slice(lineStart);
+    onChange(next);
+    setTimeout(() => { el.focus(); el.setSelectionRange(start + prefix.length, start + prefix.length); }, 0);
+  };
+
+  const btnStyle = (active) => ({
+    padding: '5px 9px', borderRadius: 7, cursor: 'pointer', fontSize: 13, fontWeight: 700,
+    background: active ? 'rgba(74,222,128,0.15)' : 'var(--text-muted)',
+    border: `1px solid ${active ? 'rgba(74,222,128,0.3)' : 'var(--text-muted)'}`,
+    color: active ? '#4ade80' : 'var(--text-secondary)',
+    fontFamily: "'DM Sans', sans-serif",
+  });
+
+  return (
+    <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginBottom: 6, padding: '6px 8px', background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: '10px 10px 0 0', borderBottom: 'none' }}>
+      <button type="button" onClick={() => wrap('**', '**', 'bold text')} style={btnStyle(false)}><strong>B</strong></button>
+      <button type="button" onClick={() => wrap('*', '*', 'italic text')} style={btnStyle(false)}><em>I</em></button>
+      <button type="button" onClick={() => insertList('- ')} style={btnStyle(false)}>• List</button>
+      <button type="button" onClick={() => insertList('1. ')} style={btnStyle(false)}>1. List</button>
+      <div style={{ width: 1, background: 'var(--bg-input)', margin: '2px 2px' }} />
+      <span style={{ fontSize: 10, color: 'var(--text-muted)', alignSelf: 'center', paddingLeft: 4 }}>**bold**  *italic*  - list</span>
+    </div>
+  );
+};
+
+// ─── SHARED PRIMITIVES ────────────────────────────────────────────────────────
+const Field = ({ label, children, hint }) => (
+  <div style={{ marginBottom: 14 }}>
+    {label && <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: 1, marginBottom: 6 }}>{label}</div>}
+    {children}
+    {hint && <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>{hint}</div>}
+  </div>
+);
+
+const inputStyle = {
+  width: '100%', padding: '11px 13px', borderRadius: 10,
+  background: 'var(--bg-input)', border: '1px solid var(--border-card)',
+  color: 'var(--text-primary)', fontFamily: "'DM Sans', sans-serif", fontSize: 14, outline: 'none',
+  boxSizing: 'border-box',
+};
+
+const Inp = (props) => <input style={inputStyle} {...props} />;
+const Sel = ({ children, ...props }) => (
+  <select style={{ ...inputStyle, appearance: 'none' }} {...props}>
+    {children}
+  </select>
+);
+
+const Btn = ({ children, onClick, disabled, variant = 'primary', small = false, fullWidth = false }) => {
+  const styles = {
+    primary: { background: `linear-gradient(135deg, ${BRAND.primary}, ${BRAND.accent})`, border: '1px solid rgba(74,222,128,0.3)', color: '#ffffff' },
+    ghost: { background: 'var(--bg-card)', border: '1px solid var(--border-card)', color: 'var(--text-secondary)' },
+    danger: { background: 'rgba(248,113,113,0.1)', border: '1px solid rgba(248,113,113,0.3)', color: '#f87171' },
+    warning: { background: 'rgba(251,191,36,0.15)', border: '1px solid rgba(251,191,36,0.4)', color: 'var(--text-primary)' },
+  };
+  return (
+    <button onClick={onClick} disabled={disabled} style={{
+      ...(styles[variant] || styles.primary),
+      padding: small ? '7px 14px' : '12px 18px',
+      borderRadius: small ? 8 : 12,
+      fontFamily: "'DM Sans', sans-serif", fontSize: small ? 12 : 14, fontWeight: 600,
+      cursor: disabled ? 'not-allowed' : 'pointer', opacity: disabled ? 0.5 : 1,
+      display: 'inline-flex', alignItems: 'center', gap: 6,
+      width: fullWidth ? '100%' : undefined, justifyContent: fullWidth ? 'center' : undefined,
+    }}>
+      {children}
+    </button>
+  );
+};
+
+const ErrMsg = ({ msg }) => msg ? (
+  <div style={{ background: 'rgba(248,113,113,0.1)', border: '1px solid rgba(248,113,113,0.3)', borderRadius: 10, padding: '10px 14px', fontSize: 13, color: '#f87171', marginBottom: 14, display: 'flex', alignItems: 'center', gap: 8 }}>
+    <X size={13} /> {msg}
+  </div>
+) : null;
+
+const SectionHead = ({ children }) => (
+  <div style={{ fontSize: 10, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: 1.5, marginBottom: 10 }}>{children}</div>
+);
+
+const Card = ({ children, onClick, style = {} }) => (
+  <div onClick={onClick} style={{
+    background: 'var(--bg-card)', border: '1px solid var(--border)',
+    borderRadius: 14, padding: '14px 16px', marginBottom: 8,
+    cursor: onClick ? 'pointer' : 'default', ...style,
+  }}>
+    {children}
+  </div>
+);
+
+const statusColor = { draft: '#94a3b8', upcoming: '#fbbf24', active: '#4ade80', complete: 'var(--text-secondary)', pending: '#fbbf24', approved: '#4ade80', rejected: '#f87171' };
+
+// ─── BACK HEADER ──────────────────────────────────────────────────────────────
+const BackHeader = ({ title, onBack }) => (
+  <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 24, paddingTop: 4 }}>
+    <button onClick={onBack} style={{ background: 'none', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer' }}>
+      <ChevronLeft size={22} />
+    </button>
+    <div style={{ fontSize: 20, fontWeight: 800, color: 'var(--text-primary)', fontFamily: "'Syne', sans-serif" }}>{title}</div>
+  </div>
+);
 // ═══════════════════════════════════════════════════════════════════════════════
 // SECTION: TOURNAMENTS & MATCHPLAY POOLS
 // ═══════════════════════════════════════════════════════════════════════════════
