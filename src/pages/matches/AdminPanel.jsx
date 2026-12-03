@@ -567,16 +567,7 @@ const MatchplayPoolsManager = ({ tournament, rounds, players, onRefresh, showToa
   const poolMatchesCount = matches.filter(m => m.pool_id).length;
   const finalsMatchesCount = finalsRound ? matches.filter(m => m.round_id === finalsRound.id).length : 0;
 
------------------------------------------------------------------------------------------------------
 
-
-
-
-
-
-
-
-	
   return (
     <div style={{ marginTop: 22, marginBottom: 22 }}>
       <SectionHead>Pools & Round-Robin Setup</SectionHead>
