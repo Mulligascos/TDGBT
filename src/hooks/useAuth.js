@@ -94,7 +94,8 @@ const { data: { subscription } } = supabase.auth.onAuthStateChange((event) => {
     localStorage.removeItem('tdg-user');
   }
 });
-
+    return () => subscription.unsubscribe();
+  }, []);
 const requestPinReset = useCallback(async (playerName) => {
   const player = players.find(p => p.name === playerName);
   if (!player) return { error: 'Please select your name first.' };
