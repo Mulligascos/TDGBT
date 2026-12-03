@@ -40,6 +40,7 @@ export const useAuth = () => {
   const [players, setPlayers] = useState([]);
   const [isLoadingPlayers, setIsLoadingPlayers] = useState(true);
   const [loginError, setLoginError] = useState('');
+  const [recoveryMode, setRecoveryMode] = useState(false);
 
   // Load players list for the login dropdown.
   // IMPORTANT: Your RLS policy on `players` must allow anon SELECT of at least
@@ -83,16 +84,61 @@ export const useAuth = () => {
 
     restoreSession();
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(
-      (event) => {
-        if (event === 'SIGNED_OUT') {
-          setCurrentUser(null);
-          localStorage.removeItem('tdg-user');
-        }
-      }
-    );
-    return () => subscription.unsubscribe();
-  }, []);
+const { data: { subscription } } = supabase.auth.onAuthStateChange((event) => {
+  if (event === 'PASSWORD_RECOVERY') {
+    setRecoveryMode(true);
+  }
+  if (event === 'SIGNED_OUT') {
+    setCurrentUser(null);
+    setRecoveryMode(false);
+    localStorage.removeItem('tdg-user');
+  }
+});
+
+const requestPinReset = useCallback(async (playerName) => {
+  const player = players.find(p => p.name === playerName);
+  if (!player) return { error: 'Please select your name first.' };
+  if (!player.email || player.email.endsWith('@tdg.local')) {
+    return { error: 'No email address on file for your account. Ask a club admin to reset your PIN.' };
+  }
+  const { error } = await supabase.auth.resetPasswordForEmail(player.email.trim(), {
+    redirectTo: window.location.origin,
+  });
+  if (error) return { error: error.message };
+  return { email: player.email.trim() };
+}, [players]);
+
+const completePinReset = useCallback(async (newPin) => {
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) throw new Error('Recovery session expired. Please request a new reset link.');
+
+  const { error: authErr } = await supabase.auth.updateUser({
+    password: pinToPassword(newPin),
+  });
+  if (authErr) throw authErr;
+
+  // Sync public.players.pin via the RPC
+  const { data: playerRow } = await supabase
+    .from('players')
+    .select('*')
+    .or(`auth_user_id.eq.${user.id},email.ilike.${user.email}`)
+    .single();
+
+  if (playerRow) {
+    await supabase.rpc('admin_set_player_pin', {
+      target_player_id: playerRow.player_id,
+      new_pin: newPin,
+    });
+    const normalised = normalisePlayer({ ...playerRow, pin: newPin });
+    localStorage.setItem('tdg-user', JSON.stringify(normalised));
+    localStorage.setItem('tdg-auth', JSON.stringify({
+      email: user.email,
+      password: pinToPassword(newPin),
+    }));
+    setCurrentUser(normalised);
+  }
+  setRecoveryMode(false);
+}, []);
 
   const login = useCallback(async (playerName, pin) => {
     setLoginError('');
