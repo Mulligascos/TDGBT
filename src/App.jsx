@@ -74,20 +74,25 @@ export default function App() {
   }, []);
 
   // Not logged in
-  if (!currentUser) {
-    return (
-      <>
-        {toast && <Toast message={toast.message} type={toast.type} onClose={() => setToast(null)} />}
-        <LoginPage
-          players={loginPlayers}
-          isLoadingPlayers={isLoadingPlayers}
-          onLogin={handleLogin}
-          loginError={loginError}
-        />
-      </>
-    );
-  }
-
+if (!currentUser || recoveryMode) {
+  return (
+    <>
+      {toast && <Toast message={toast.message} type={toast.type} onClose={() => setToast(null)} />}
+      <LoginPage
+        players={loginPlayers}
+        isLoadingPlayers={isLoadingPlayers}
+        onLogin={handleLogin}
+        loginError={loginError}
+        recoveryMode={recoveryMode}
+        onRequestPinReset={requestPinReset}
+        onCompletePinReset={async (newPin) => {
+          await completePinReset(newPin);
+          showToast('PIN updated! Welcome back.');
+        }}
+      />
+    </>
+  );
+}
   // Shared props
   const commonProps = {
     currentUser,
