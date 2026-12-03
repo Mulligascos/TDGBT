@@ -286,5 +286,6 @@ const completePinReset = useCallback(async (newPin) => {
     currentUser, players, isLoadingPlayers,
     loginError, setLoginError,
     login, logout, updateUser, isAdmin, changePin,
+    recoveryMode, requestPinReset, completePinReset,
   };
 };
