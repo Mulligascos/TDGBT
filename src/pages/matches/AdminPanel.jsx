@@ -904,8 +904,17 @@ const MemberForm = ({ existing, onSave, onBack }) => {
     const { data, error: err } = existing
       ? await supabase.from('players').update(payload).eq('player_id', existing.id).select().single()
       : await supabase.from('players').insert(payload).select().single();
+    if (err) { setSaving(false); setError(err.message); return; }
+
+    // Keep auth.users password in sync whenever a PIN is set or changed
+    if (form.pin && data?.player_id) {
+      await supabase.rpc('admin_set_player_pin', {
+        target_player_id: data.player_id,
+        new_pin: form.pin,
+      });
+    }
+
     setSaving(false);
-    if (err) { setError(err.message); return; }
     onSave(data);
   };
 
