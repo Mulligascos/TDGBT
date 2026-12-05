@@ -982,7 +982,7 @@ export const MatchesPage = ({ currentUser, isAdmin, courses, tournaments, player
             ) : (
               <>
                 {(() => {
-                  const visibleRounds = isAdmin ? rounds : rounds.filter(r => r.status === 'active' || r.status === 'complete');
+                  const visibleRounds = isAdmin ? rounds : rounds.filter(r => r.status === 'upcoming' || r.status === 'active' || r.status === 'complete');
                   const scheduledCount = isAdmin ? 0 : rounds.filter(r => r.status === 'upcoming').length;
                   return (<>
                     {visibleRounds.map((round) => {
