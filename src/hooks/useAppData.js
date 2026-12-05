@@ -58,7 +58,7 @@ export const useAppData = (currentUser, isAdmin = false, onCurrentUserUpdated = 
       const queries = [
         supabase.from('courses').select('*').order('name'),
         supabase.from('tournaments').select('*').order('start_date', { ascending: false }),
-        supabase.from('matches').select('*').order('scheduled_date', { ascending: false }),
+        supabase.from('matches').select('*').order('id', { ascending: false }),
         supabase.from('players').select('*').eq('player_status', 'Active').order('player_name'),
       ];
 
