@@ -25,6 +25,10 @@ export const listMPDrafts = () => {
       .filter(Boolean).sort((a, b) => new Date(b.savedAt) - new Date(a.savedAt));
   } catch { return []; }
 };
+const physicalBasket = (holeIdx, startingHole = 1, courseHoles = 9) => {
+  const count = courseHoles || 9;
+  return ((holeIdx + (startingHole - 1)) % count) + 1;
+};
 
 // ─── MATCHPLAY LOGIC ──────────────────────────────────────────────────────────
 // Derive per-hole result from strokes: 1 = p1 wins, 2 = p2 wins, 3 = halved, 0 = unplayed
