@@ -141,11 +141,10 @@ const completePinReset = useCallback(async (newPin) => {
   setRecoveryMode(false);
 }, []);
 
-  const login = useCallback(async (playerName, pin) => {
+const login = useCallback(async (playerName, pin) => {
     setLoginError('');
 
     // ── Step 1: Find the player in the already-loaded dropdown list. ──────────
-    // Avoids any DB query before a session exists (RLS would block it).
     const cachedPlayer = players.find(p => p.name === playerName);
 
     if (!cachedPlayer) {
@@ -154,48 +153,41 @@ const completePinReset = useCallback(async (newPin) => {
     }
 
     const email = authEmailFromNormalised(cachedPlayer);
-    const password = pinToPassword(pin); // pad PIN to meet Supabase 8-char minimum
+    const password = pinToPassword(pin);
 
     // ── Step 2: Sign in with Supabase Auth first. ─────────────────────────────
+    let hasAuthSession = false;
     const { error: authErr } = await supabase.auth.signInWithPassword({ email, password });
 
-    if (authErr) {
-      if (
-        authErr.message?.includes('Invalid login credentials') ||
-        authErr.status === 400
-      ) {
-        // Auth account doesn't exist yet — create it on the fly.
-        const { error: signUpErr } = await supabase.auth.signUp({
-          email,
-          password,
-          options: {
-            data: {
-              player_id: cachedPlayer.id,
-              player_name: cachedPlayer.name,
-            },
+    if (!authErr) {
+      hasAuthSession = true;
+    } else if (
+      authErr.message?.includes('Invalid login credentials') ||
+      authErr.status === 400
+    ) {
+      // Auth account doesn't exist yet — try creating it on the fly.
+      const { data: signUpData, error: signUpErr } = await supabase.auth.signUp({
+        email,
+        password,
+        options: {
+          data: {
+            player_id: cachedPlayer.id,
+            player_name: cachedPlayer.name,
           },
-        });
+        },
+      });
 
-        if (signUpErr) {
-          console.warn('[Auth] signUp error:', signUpErr.message);
-          setLoginError('Invalid name or PIN. Please try again.');
-          return false;
-        }
-
-        // Sign in with the newly created account
+      if (!signUpErr && signUpData?.session) {
+        hasAuthSession = true;
+      } else if (!signUpErr) {
         const { error: signInErr } = await supabase.auth.signInWithPassword({ email, password });
-        if (signInErr) {
-          setLoginError('Invalid name or PIN. Please try again.');
-          return false;
-        }
-      } else {
-        setLoginError('Sign-in failed. Please try again.');
-        console.warn('[Auth] signInWithPassword error:', authErr.message);
-        return false;
+        if (!signInErr) hasAuthSession = true;
       }
+    } else {
+      console.warn('[Auth] signInWithPassword error:', authErr.message);
     }
 
-    // ── Step 3: Session is live — fetch the full player row. ─────────────────
+    // ── Step 3: Fetch the full player row (or fall back to cachedPlayer if initial auth bypassed). ──
     const { data: playerRow, error: rowErr } = await supabase
       .from('players')
       .select('*')
@@ -203,24 +195,26 @@ const completePinReset = useCallback(async (newPin) => {
       .single();
 
     if (rowErr || !playerRow) {
-      await supabase.auth.signOut();
-      setLoginError('Could not load your profile. Please try again.');
+      if (hasAuthSession) await supabase.auth.signOut();
+      setLoginError('Invalid name or PIN. Please try again.');
       return false;
     }
 
     // ── Step 4: Verify PIN against the DB value. ──────────────────────────────
     if (String(playerRow.pin) !== String(pin)) {
-      await supabase.auth.signOut();
+      if (hasAuthSession) await supabase.auth.signOut();
       setLoginError('Invalid name or PIN. Please try again.');
       return false;
     }
 
-    // Link auth_user_id if not already set
-    const { data: { user: authUser } } = await supabase.auth.getUser();
-    if (authUser?.id && !playerRow.auth_user_id) {
-      supabase.from('players')
-        .update({ auth_user_id: authUser.id })
-        .eq('player_id', playerRow.player_id);
+    // Link auth_user_id if session is active and not already linked
+    if (hasAuthSession) {
+      const { data: { user: authUser } } = await supabase.auth.getUser();
+      if (authUser?.id && !playerRow.auth_user_id) {
+        await supabase.from('players')
+          .update({ auth_user_id: authUser.id })
+          .eq('player_id', playerRow.player_id);
+      }
     }
 
     // ── Step 5: Persist user to state + localStorage. ────────────────────────
@@ -229,12 +223,11 @@ const completePinReset = useCallback(async (newPin) => {
       ? playerRow.email.trim()
       : `${playerRow.player_id}@tdg.local`;
     localStorage.setItem('tdg-user', JSON.stringify(user));
-    // Store the padded password (not the raw PIN) for silent re-auth
     localStorage.setItem('tdg-auth', JSON.stringify({ email: storedEmail, password }));
     setCurrentUser(user);
 
-    // ── Step 6: Fire-and-forget last_seen update. ────────────────────────────
-    supabase.from('players')
+    // ── Step 6: Update last_seen. ────────────────────────────────────────────
+    await supabase.from('players')
       .update({ last_seen: new Date().toISOString() })
       .eq('player_id', playerRow.player_id);
 
