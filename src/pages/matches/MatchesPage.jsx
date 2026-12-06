@@ -225,7 +225,7 @@ const PoolStandingsTable = ({ poolStandings }) => {
         </div>
       ))}
       <div style={{ fontSize: 11, color: 'var(--text-muted)', textAlign: 'center', marginTop: 6 }}>
-        Win = 2 pts · Halve = 1 pt · Tiebreaker: Net hole differential
+        Win = 4 pts · Halve = 2 pts · Loss = 1 pt · No-show = 0 pts
       </div>
     </div>
   );
