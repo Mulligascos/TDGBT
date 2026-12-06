@@ -118,6 +118,189 @@ export function calculatePoolStandings(pools, poolPlayers, matches, players) {
 }
 
 /**
+ * Pairs bye players across pools for each round so all active players get a match.
+ * With 4 pools of 7 over 12 rounds, each player gets 2 crossover matches.
+ */
+export function generateCrossoverSchedule(pools, poolMemberLists, numRounds = 12) {
+  const perPoolSchedules = poolMemberLists.map(ids => generatePoolSchedule(ids, numRounds));
+  const crossoverByRound = [];
+
+  for (let r = 0; r < numRounds; r++) {
+    const byePlayers = [];
+
+    poolMemberLists.forEach((memberIds, pIdx) => {
+      if (memberIds.length % 2 === 0) return;
+
+      const playingIds = new Set();
+      (perPoolSchedules[pIdx]?.[r] || []).forEach(([a, b]) => {
+        playingIds.add(a);
+        playingIds.add(b);
+      });
+
+      const byePlayerId = memberIds.find(id => !playingIds.has(id));
+      if (byePlayerId) {
+        byePlayers.push({
+          poolIdx: pIdx,
+          poolName: pools[pIdx]?.name || `Pool ${pIdx + 1}`,
+          playerId: byePlayerId,
+        });
+      }
+    });
+
+    const used = new Set();
+    const roundCrossovers = [];
+
+    for (let i = 0; i < byePlayers.length; i++) {
+      if (used.has(i)) continue;
+
+      let partnerIdx = -1;
+      for (let offset = 1; offset < byePlayers.length; offset++) {
+        const candidate = (i + offset + r) % byePlayers.length;
+        if (!used.has(candidate) && byePlayers[candidate].poolIdx !== byePlayers[i].poolIdx) {
+          partnerIdx = candidate;
+          break;
+        }
+      }
+      if (partnerIdx === -1) {
+        partnerIdx = byePlayers.findIndex((_, idx) => idx !== i && !used.has(idx));
+      }
+
+      if (partnerIdx !== -1) {
+        used.add(i);
+        used.add(partnerIdx);
+        const a = byePlayers[i];
+        const b = byePlayers[partnerIdx];
+        const [p1, p2] = r % 2 === 0 ? [a, b] : [b, a];
+        roundCrossovers.push({
+          player1_id: p1.playerId,
+          player2_id: p2.playerId,
+          match_label: `Crossover (${p1.poolName} vs ${p2.poolName})`,
+        });
+      }
+    }
+
+    crossoverByRound.push(roundCrossovers);
+  }
+
+  return crossoverByRound;
+}
+
+/**
+ * Calculates standings per pool from completed matches (including crossover matches).
+ * Points: Win = 4, Halve = 2, Loss = 1, No-Show = 0.
+ * Tiebreakers: Points -> Hole Diff -> Holes Won.
+ */
+export function calculatePoolStandings(pools, poolPlayers, matches, players) {
+  const completedMatches = matches.filter(m => m.status === 'complete');
+
+  return pools.map(pool => {
+    const memberIds = poolPlayers
+      .filter(pp => pp.pool_id === pool.id)
+      .map(pp => pp.player_id);
+
+    const rows = memberIds.map(pid => {
+      const player = players.find(p => p.id === pid);
+      const myMatches = completedMatches.filter(
+        m => (m.pool_id === pool.id || m.pool_id == null) &&
+             (m.player1_id === pid || m.player2_id === pid)
+      );
+
+      let played = 0, wins = 0, halves = 0, losses = 0, noShows = 0, points = 0;
+      let holesFor = 0, holesAgainst = 0;
+
+      myMatches.forEach(m => {
+        const isP1 = m.player1_id === pid;
+        const isNoShow = m.no_show_player_id === pid;
+
+        if (isNoShow) {
+          noShows++;
+          losses++;
+          return;
+        }
+
+        played++;
+        holesFor += isP1 ? (m.p1_holes_won || 0) : (m.p2_holes_won || 0);
+        holesAgainst += isP1 ? (m.p2_holes_won || 0) : (m.p1_holes_won || 0);
+
+        if (m.is_halved) {
+          halves++;
+          points += 2;
+        } else if (m.winner_id === pid) {
+          wins++;
+          points += 4;
+        } else {
+          losses++;
+          points += 1;
+        }
+      });
+
+      const holeDiff = holesFor - holesAgainst;
+
+      return {
+        playerId: pid,
+        player,
+        poolId: pool.id,
+        poolName: pool.name,
+        played,
+        wins,
+        halves,
+        losses,
+        noShows,
+        points,
+        holesFor,
+        holesAgainst,
+        holeDiff,
+      };
+    });
+
+    rows.sort((a, b) => {
+      if (b.points !== a.points) return b.points - a.points;
+      if (b.holeDiff !== a.holeDiff) return b.holeDiff - a.holeDiff;
+      return b.holesFor - a.holesFor;
+    });
+
+    return { pool, standings: rows };
+  });
+}
+
+/**
+ * Returns incomplete matches whose round scheduled_date is more than `graceDays` ago.
+ */
+export function getOverdueUnplayedMatches(matches, rounds, players, pools, graceDays = 14) {
+  const roundMap = new Map(rounds.map(r => [r.id, r]));
+  const cutoffMs = graceDays * 24 * 60 * 60 * 1000;
+  const now = Date.now();
+
+  return matches
+    .filter(m => m.status !== 'complete')
+    .map(m => {
+      const round = roundMap.get(m.round_id);
+      if (!round?.scheduled_date) return null;
+      const scheduledMs = new Date(round.scheduled_date).getTime();
+      if (Number.isNaN(scheduledMs)) return null;
+
+      const elapsedMs = now - scheduledMs;
+      if (elapsedMs <= cutoffMs) return null;
+
+      const daysOverdue = Math.floor(elapsedMs / (24 * 60 * 60 * 1000));
+      const p1 = players.find(p => p.id === m.player1_id);
+      const p2 = players.find(p => p.id === m.player2_id);
+      const pool = pools.find(pl => pl.id === m.pool_id);
+
+      return {
+        ...m,
+        round,
+        daysOverdue,
+        p1Name: p1?.name || 'Unknown',
+        p2Name: p2?.name || 'Unknown',
+        contextLabel: m.match_label || pool?.name || 'Matchplay',
+      };
+    })
+    .filter(Boolean)
+    .sort((a, b) => b.daysOverdue - a.daysOverdue);
+}
+
+/**
  * Seeds Round 13 (Finals) from pool standings.
  * Rank #1s play for top spots, Rank #2s play next, etc.
  */
