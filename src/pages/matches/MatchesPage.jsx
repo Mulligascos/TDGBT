@@ -147,20 +147,6 @@ const RoundCard = ({
   );
 };
 
-const handleReportNoShow = async (match, noteText) => {
-  const { error } = await supabase
-    .from('matches')
-    .update({
-      no_show_reported_by: currentUser.id,
-      no_show_reported_at: new Date().toISOString(),
-      no_show_note: noteText.trim() || null,
-    })
-    .eq('id', match.id);
-  if (!error) {
-    loadData();
-    onDataChanged?.();
-  }
-};
 
 // ─── POOL STANDINGS TABLE (MATCHPLAY) ─────────────────────────────────────────
 const PoolStandingsTable = ({ poolStandings }) => {
