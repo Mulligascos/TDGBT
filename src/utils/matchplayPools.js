@@ -44,7 +44,7 @@ export function generatePoolSchedule(playerIds, numRounds = 12) {
  * Points: Win = 2, Halve = 1, Loss = 0. Tiebreakers: Hole Diff -> Holes Won.
  */
 export function calculatePoolStandings(pools, poolPlayers, matches, players) {
-  const poolMatches = matches.filter(m => m.pool_id && m.status === 'complete');
+  const completedMatches = matches.filter(m => m.status === 'complete');
 
   return pools.map(pool => {
     const memberIds = poolPlayers
@@ -53,21 +53,41 @@ export function calculatePoolStandings(pools, poolPlayers, matches, players) {
 
     const rows = memberIds.map(pid => {
       const player = players.find(p => p.id === pid);
-      const myMatches = poolMatches.filter(m => m.pool_id === pool.id && (m.player1_id === pid || m.player2_id === pid));
+      const myMatches = completedMatches.filter(
+        m => (m.pool_id === pool.id || m.pool_id == null) &&
+             (m.player1_id === pid || m.player2_id === pid)
+      );
 
-      let played = 0, wins = 0, halves = 0, losses = 0, holesFor = 0, holesAgainst = 0;
+      let played = 0, wins = 0, halves = 0, losses = 0, noShows = 0, points = 0;
+      let holesFor = 0, holesAgainst = 0;
+
       myMatches.forEach(m => {
-        played++;
         const isP1 = m.player1_id === pid;
+        const isNoShow = m.no_show_player_id === pid || m.is_no_show_for === pid;
+
+        if (isNoShow) {
+          noShows++;
+          losses++;
+          // 0 points for a no-show
+          return;
+        }
+
+        played++;
         holesFor += isP1 ? (m.p1_holes_won || 0) : (m.p2_holes_won || 0);
         holesAgainst += isP1 ? (m.p2_holes_won || 0) : (m.p1_holes_won || 0);
 
-        if (m.is_halved) halves++;
-        else if (m.winner_id === pid) wins++;
-        else losses++;
+        if (m.is_halved) {
+          halves++;
+          points += 2;
+        } else if (m.winner_id === pid) {
+          wins++;
+          points += 4;
+        } else {
+          losses++;
+          points += 1;
+        }
       });
 
-      const points = wins * 2 + halves * 1;
       const holeDiff = holesFor - holesAgainst;
 
       return {
@@ -79,6 +99,7 @@ export function calculatePoolStandings(pools, poolPlayers, matches, players) {
         wins,
         halves,
         losses,
+        noShows,
         points,
         holesFor,
         holesAgainst,
