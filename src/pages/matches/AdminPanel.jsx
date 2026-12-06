@@ -9,6 +9,7 @@ import {
   Mail, Send, Clock, AlertCircle, Tag, BarChart2, UserPlus
 } from 'lucide-react';
 import { generatePoolSchedule, calculatePoolStandings, buildFinalsMatchups } from '../../utils/matchplayPools';
+import { generateCrossoverSchedule , getOverdueUnplayedMatches } from ../../utils/matchplayPools;
 
 // ─── RICH TEXT ────────────────────────────────────────────────────────────────
 const renderMarkdown = (text) => {
@@ -468,7 +469,7 @@ const MatchplayPoolsManager = ({ tournament, rounds, players, onRefresh, showToa
     showToast('Player moved');
   };
 
-  const handleGenerate12Rounds = async () => {
+const handleGenerate12Rounds = async () => {
     const poolRounds = rounds.filter(r => r.round_type !== 'finals').slice(0, 12);
     if (poolRounds.length < 12) {
       showToast(`Please add ${12 - poolRounds.length} more pool rounds first (${poolRounds.length}/12 scheduled)`, 'error');
@@ -478,17 +479,43 @@ const MatchplayPoolsManager = ({ tournament, rounds, players, onRefresh, showToa
       showToast('Create pools and assign players first', 'error');
       return;
     }
-    const existingPoolMatches = matches.filter(m => m.pool_id);
-    if (existingPoolMatches.length > 0 && !window.confirm('Regenerate all 12 pool rounds? Existing pool match results will be overwritten.')) {
+
+    const finalsRoundIds = new Set(
+      rounds.filter(r => r.round_type === 'finals').map(r => r.id)
+    );
+    const existingNonFinalsMatches = matches.filter(m => !finalsRoundIds.has(m.round_id));
+
+    if (
+      existingNonFinalsMatches.length > 0 &&
+      !window.confirm('Regenerate all 12 pool rounds (including crossover matches)? Existing pool match results will be overwritten.')
+    ) {
       return;
     }
 
     setWorking(true);
-    await supabase.from('matches').delete().eq('tournament_id', tournament.id).not('pool_id', 'is', null);
+
+    // Delete existing pool & crossover matches, keeping any Finals round matches untouched
+    for (const r of poolRounds) {
+      const { error: delErr } = await supabase
+        .from('matches')
+        .delete()
+        .eq('tournament_id', tournament.id)
+        .eq('round_id', r.id);
+      if (delErr) {
+        showToast(delErr.message, 'error');
+        setWorking(false);
+        return;
+      }
+    }
 
     const matchRows = [];
-    pools.forEach(pool => {
-      const pIds = poolPlayers.filter(pp => pp.pool_id === pool.id).map(pp => pp.player_id);
+    const poolMemberLists = pools.map(pool =>
+      poolPlayers.filter(pp => pp.pool_id === pool.id).map(pp => pp.player_id)
+    );
+
+    // 1. Regular intra-pool round-robin matches
+    pools.forEach((pool, poolIdx) => {
+      const pIds = poolMemberLists[poolIdx];
       const schedule = generatePoolSchedule(pIds, 12);
       schedule.forEach((roundPairings, roundIdx) => {
         const round = poolRounds[roundIdx];
@@ -499,8 +526,26 @@ const MatchplayPoolsManager = ({ tournament, rounds, players, onRefresh, showToa
             pool_id: pool.id,
             player1_id: p1,
             player2_id: p2,
+            match_label: pool.name,
             status: 'scheduled',
           });
+        });
+      });
+    });
+
+    // 2. Crossover matches pairing players who had a bye that round
+    const crossoverByRound = generateCrossoverSchedule(pools, poolMemberLists, 12);
+    crossoverByRound.forEach((roundCrossovers, roundIdx) => {
+      const round = poolRounds[roundIdx];
+      roundCrossovers.forEach(cx => {
+        matchRows.push({
+          tournament_id: tournament.id,
+          round_id: round.id,
+          pool_id: null,
+          player1_id: cx.player1_id,
+          player2_id: cx.player2_id,
+          match_label: cx.match_label,
+          status: 'scheduled',
         });
       });
     });
@@ -513,11 +558,48 @@ const MatchplayPoolsManager = ({ tournament, rounds, players, onRefresh, showToa
         return;
       }
     }
-    await loadMatchplayData();
-    setWorking(false);
-    showToast(`Generated ${matchRows.length} matches across 12 rounds!`);
-  };
 
+    await loadMatchplayData();
+    onRefresh?.();
+    setWorking(false);
+    showToast(`Generated ${matchRows.length} matches (pools + crossover) across 12 rounds!`);
+  };
+	
+const handleConfirmNoShow = async (match, absentPlayerId) => {
+  const presentPlayerId = match.player1_id === absentPlayerId ? match.player2_id : match.player1_id;
+  setWorking(true);
+  const { error } = await supabase
+    .from('matches')
+    .update({
+      winner_id: presentPlayerId,
+      no_show_player_id: absentPlayerId,
+      is_halved: false,
+      status: 'complete',
+      result_summary: 'Win by No-Show',
+    })
+    .eq('id', match.id);
+  setWorking(false);
+  if (error) { showToast(error.message, 'error'); return; }
+  await loadMatchplayData();
+  onRefresh?.();
+  showToast('No-show confirmed (4 pts winner / 0 pts no-show)');
+};
+
+const handleClearNoShowReport = async (matchId) => {
+  setWorking(true);
+  const { error } = await supabase
+    .from('matches')
+    .update({
+      no_show_reported_by: null,
+      no_show_reported_at: null,
+      no_show_note: null,
+    })
+    .eq('id', matchId);
+  setWorking(false);
+  if (error) { showToast(error.message, 'error'); return; }
+  await loadMatchplayData();
+  showToast('No-show report cleared');
+};
   const handleGenerateFinals = async () => {
     const finalsRound = rounds.find(r => r.round_type === 'finals') || rounds[12];
     if (!finalsRound) {
