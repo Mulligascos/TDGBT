@@ -83,7 +83,7 @@ export const calcMatchStatus = (p1Scores, p2Scores, p1Player, p2Player, totalHol
   const dormie = !finished && !allSquareFinished && leader !== null && holesUp === holesRemaining && regularHolesVisited > 0;
 
   return { p1Holes, p2Holes, holesPlayed, holesRemaining, holesUp, leader, results,
-           finished, allSquareFinished, playoffHalved, dormie,
+           finished, earlyFinish, allSquareFinished, playoffHalved, dormie,
            playoffCount: playoffHolesVisited.length,
            winner: finished ? leader : null };
 };
@@ -429,95 +429,105 @@ const MPBagTagScreen = ({ p1, p2, winnerPlayer, onComplete, updateUser, currentU
 };
 
 // ─── MATCH SUMMARY ────────────────────────────────────────────────────────────
-const MatchSummary = ({ p1, p2, p1Scores, p2Scores, pars, status, onConfirm, onBack, submitting, submitError, startingHole, onAddPlayoffHole, onSetPlayoffPar, playoffPar }) => (
-  <div style={{ maxWidth: 520, margin: '0 auto', padding: '20px' }}>
-    <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 24 }}>
-      <button onClick={onBack} style={{ background: 'none', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer' }}><ChevronLeft size={22} /></button>
-      <div style={{ fontFamily: "'Syne', sans-serif", fontSize: 20, fontWeight: 800, color: 'var(--text-primary)' }}>Match Summary</div>
-    </div>
+const MatchSummary = ({ p1, p2, p1Scores, p2Scores, pars, status, clinchedResult, onConfirm, onBack, submitting, submitError, startingHole, onAddPlayoffHole, onSetPlayoffPar, playoffPar }) => {
+  const effectiveWinner = clinchedResult ? clinchedResult.winner : status.winner;
+  const effectiveSummary = clinchedResult ? clinchedResult.summary : matchLabel(status);
+  const diff = status.p1Holes - status.p2Holes;
 
-    {/* Result banner */}
-    <div style={{ textAlign: 'center', padding: '24px', background: 'rgba(74,222,128,0.08)', border: '1px solid rgba(74,222,128,0.2)', borderRadius: 18, marginBottom: 24 }}>
-      {status.allSquareFinished ? (
-        <><div style={{ fontSize: 36, marginBottom: 8 }}>🤝</div>
-        <div style={{ fontFamily: "'Syne', sans-serif", fontSize: 28, fontWeight: 800, color: 'var(--text-primary)' }}>All Square</div></>
-      ) : status.winner ? (
-        <><div style={{ fontSize: 36, marginBottom: 8 }}>🏆</div>
-        <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginBottom: 4, textTransform: 'uppercase', letterSpacing: 1 }}>Winner</div>
-        <div style={{ fontFamily: "'Syne', sans-serif", fontSize: 26, fontWeight: 800, color: '#fbbf24' }}>
-          {formatName(status.winner === 1 ? p1.name : p2.name)}
-        </div>
-        <div style={{ fontSize: 20, fontWeight: 700, color: BRAND.light, marginTop: 6 }}>{matchLabel(status)}</div></>
-      ) : (
-        <><div style={{ fontSize: 36, marginBottom: 8 }}>⏳</div>
-        <div style={{ fontFamily: "'Syne', sans-serif", fontSize: 20, fontWeight: 800, color: 'var(--text-secondary)' }}>Match in progress</div></>
-      )}
-    </div>
-
-    {/* Scorecard */}
-    <div style={{ marginBottom: 24 }}>
-      <Scorecard p1={p1} p2={p2} p1Scores={p1Scores} p2Scores={p2Scores} pars={pars}
-        status={status} currentHole={-1} onHoleClick={() => {}} startingHole={startingHole} playoffPar={playoffPar} />
-    </div>
-
-    {submitError && (
-      <div style={{ background: 'rgba(248,113,113,0.1)', border: '1px solid rgba(248,113,113,0.3)', borderRadius: 12, padding: '12px 16px', marginBottom: 14, fontSize: 13, color: '#f87171' }}>
-        ⚠️ {submitError}
+  return (
+    <div style={{ maxWidth: 520, margin: '0 auto', padding: '20px' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 24 }}>
+        <button onClick={onBack} style={{ background: 'none', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer' }}><ChevronLeft size={22} /></button>
+        <div style={{ fontFamily: "'Syne', sans-serif", fontSize: 20, fontWeight: 800, color: 'var(--text-primary)' }}>Match Summary</div>
       </div>
-    )}
 
-    {(status.allSquareFinished || status.playoffHalved) ? (
-      <div>
-        <div style={{ background: 'rgba(251,191,36,0.08)', border: '1px solid rgba(251,191,36,0.2)', borderRadius: 14, padding: '16px', marginBottom: 12, textAlign: 'center' }}>
-          <div style={{ fontSize: 22, marginBottom: 6 }}>🤝</div>
-          <div style={{ fontSize: 14, fontWeight: 700, color: '#fbbf24', marginBottom: 4 }}>
-            {status.playoffHalved ? `Playoff hole ${status.playoffCount} halved` : 'All Square after 18'}
+      {/* Result banner */}
+      <div style={{ textAlign: 'center', padding: '24px', background: 'rgba(74,222,128,0.08)', border: '1px solid rgba(74,222,128,0.2)', borderRadius: 18, marginBottom: 24 }}>
+        {status.allSquareFinished ? (
+          <><div style={{ fontSize: 36, marginBottom: 8 }}>🤝</div>
+          <div style={{ fontFamily: "'Syne', sans-serif", fontSize: 28, fontWeight: 800, color: 'var(--text-primary)' }}>All Square</div></>
+        ) : effectiveWinner ? (
+          <><div style={{ fontSize: 36, marginBottom: 8 }}>🏆</div>
+          <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginBottom: 4, textTransform: 'uppercase', letterSpacing: 1 }}>Winner</div>
+          <div style={{ fontFamily: "'Syne', sans-serif", fontSize: 26, fontWeight: 800, color: '#fbbf24' }}>
+            {formatName(effectiveWinner === 1 ? p1.name : p2.name)}
           </div>
-          <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-            A winner must be found — add a sudden death playoff hole
-          </div>
+          <div style={{ fontSize: 20, fontWeight: 700, color: BRAND.light, marginTop: 6 }}>{effectiveSummary}</div>
+          <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 8 }}>
+            Holes won: {formatName(p1.name).split(' ')[0]} {status.p1Holes} – {status.p2Holes} {formatName(p2.name).split(' ')[0]}
+            {' · '}Diff: {diff > 0 ? `+${diff}` : diff}
+          </div></>
+        ) : (
+          <><div style={{ fontSize: 36, marginBottom: 8 }}>⏳</div>
+          <div style={{ fontFamily: "'Syne', sans-serif", fontSize: 20, fontWeight: 800, color: 'var(--text-secondary)' }}>Match in progress</div></>
+        )}
+      </div>
+
+      {/* Scorecard */}
+      <div style={{ marginBottom: 24 }}>
+        <Scorecard p1={p1} p2={p2} p1Scores={p1Scores} p2Scores={p2Scores} pars={pars}
+          status={status} currentHole={-1} onHoleClick={() => {}} startingHole={startingHole} playoffPar={playoffPar} />
+      </div>
+
+      {submitError && (
+        <div style={{ background: 'rgba(248,113,113,0.1)', border: '1px solid rgba(248,113,113,0.3)', borderRadius: 12, padding: '12px 16px', marginBottom: 14, fontSize: 13, color: '#f87171' }}>
+          ⚠️ {submitError}
         </div>
-        {onAddPlayoffHole && (
-          <div style={{ marginBottom: 10 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
-              <div style={{ flex: 1, fontSize: 12, color: 'var(--text-secondary)' }}>Playoff hole par:</div>
-              {[3, 4, 5].map(p => (
-                <button key={p} onClick={() => onSetPlayoffPar(p)} style={{
-                  width: 36, height: 36, borderRadius: 8, border: 'none', cursor: 'pointer',
-                  background: playoffPar === p ? BRAND.primary : 'var(--text-muted)',
-                  color: playoffPar === p ? 'white' : 'var(--text-secondary)',
-                  fontFamily: "'Syne', sans-serif", fontSize: 14, fontWeight: 700,
-                }}>
-                  {p}
-                </button>
-              ))}
+      )}
+
+      {(status.allSquareFinished || status.playoffHalved) ? (
+        <div>
+          <div style={{ background: 'rgba(251,191,36,0.08)', border: '1px solid rgba(251,191,36,0.2)', borderRadius: 14, padding: '16px', marginBottom: 12, textAlign: 'center' }}>
+            <div style={{ fontSize: 22, marginBottom: 6 }}>🤝</div>
+            <div style={{ fontSize: 14, fontWeight: 700, color: '#fbbf24', marginBottom: 4 }}>
+              {status.playoffHalved ? `Playoff hole ${status.playoffCount} halved` : 'All Square after 18'}
+            </div>
+            <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+              A winner must be found — add a sudden death playoff hole
             </div>
           </div>
-        )}
-        <button onClick={onAddPlayoffHole} style={{
+          {onAddPlayoffHole && (
+            <div style={{ marginBottom: 10 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
+                <div style={{ flex: 1, fontSize: 12, color: 'var(--text-secondary)' }}>Playoff hole par:</div>
+                {[3, 4, 5].map(p => (
+                  <button key={p} onClick={() => onSetPlayoffPar(p)} style={{
+                    width: 36, height: 36, borderRadius: 8, border: 'none', cursor: 'pointer',
+                    background: playoffPar === p ? BRAND.primary : 'var(--text-muted)',
+                    color: playoffPar === p ? 'white' : 'var(--text-secondary)',
+                    fontFamily: "'Syne', sans-serif", fontSize: 14, fontWeight: 700,
+                  }}>
+                    {p}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          <button onClick={onAddPlayoffHole} style={{
+            width: '100%', padding: '16px', borderRadius: 14,
+            background: 'linear-gradient(135deg, #92400e, #d97706)',
+            border: '1px solid rgba(251,191,36,0.3)', color: 'var(--text-primary)',
+            fontFamily: "'Syne', sans-serif", fontSize: 15, fontWeight: 700,
+            cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
+          }}>
+            ⚡ Play Playoff Hole {(status.playoffCount || 0) + 1}
+          </button>
+        </div>
+      ) : (
+        <button onClick={onConfirm} disabled={submitting} style={{
           width: '100%', padding: '16px', borderRadius: 14,
-          background: 'linear-gradient(135deg, #92400e, #d97706)',
-          border: '1px solid rgba(251,191,36,0.3)', color: 'var(--text-primary)',
+          background: `linear-gradient(135deg, ${BRAND.primary}, ${BRAND.accent})`,
+          border: '1px solid rgba(74,222,128,0.3)', color: '#ffffff',
           fontFamily: "'Syne', sans-serif", fontSize: 15, fontWeight: 700,
-          cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
+          cursor: submitting ? 'not-allowed' : 'pointer', opacity: submitting ? 0.6 : 1,
+          display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
         }}>
-          ⚡ Play Playoff Hole {(status.playoffCount || 0) + 1}
+          <Check size={18} /> {submitting ? 'Saving...' : 'Submit Result'}
         </button>
-      </div>
-    ) : (
-      <button onClick={onConfirm} disabled={submitting} style={{
-        width: '100%', padding: '16px', borderRadius: 14,
-        background: `linear-gradient(135deg, ${BRAND.primary}, ${BRAND.accent})`,
-        border: '1px solid rgba(74,222,128,0.3)', color: '#ffffff',
-        fontFamily: "'Syne', sans-serif", fontSize: 15, fontWeight: 700,
-        cursor: submitting ? 'not-allowed' : 'pointer', opacity: submitting ? 0.6 : 1,
-        display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
-      }}>
-        <Check size={18} /> {submitting ? 'Saving...' : 'Submit Result'}
-      </button>
-    )}
-  </div>
-);
+      )}
+    </div>
+  );
+};
 
 // ─── MAIN ─────────────────────────────────────────────────────────────────────
 export const MatchPlayScorer = ({ round, course, allPlayers, currentUser, scheduledMatch, onComplete, onBack, updateUser }) => {
@@ -545,6 +555,8 @@ export const MatchPlayScorer = ({ round, course, allPlayers, currentUser, schedu
   const [p2Scores, setP2Scores] = useState(() => existingDraft?.p2Scores || pars.map(p => p));
   const [currentHole, setCurrentHole] = useState(() => existingDraft?.currentHole ?? 0);
   const [visitedHoles, setVisitedHoles] = useState(() => existingDraft?.visitedHoles ? new Set(existingDraft.visitedHoles) : new Set([0]));
+  const [clinchedResult, setClinchedResult] = useState(() => existingDraft?.clinchedResult || null);
+  const [continuePlayingRemaining, setContinuePlayingRemaining] = useState(() => existingDraft?.continuePlayingRemaining ?? false);
   const [view, setView]   = useState(() => (existingDraft?.p2 || scheduledOpponent) ? 'scoring' : 'setup');
   const [playoffPar, setPlayoffPar] = useState(() => existingDraft?.playoffPar ?? 3);
   const [showAddPlayer, setShowAddPlayer] = useState(false);
@@ -571,8 +583,9 @@ export const MatchPlayScorer = ({ round, course, allPlayers, currentUser, schedu
       totalHoles: round.total_holes || 18,
       p1, p2, p1Scores, p2Scores, currentHole,
       visitedHoles: [...visitedHoles], playoffPar,
+      clinchedResult, continuePlayingRemaining,
     });
-  }, [p1Scores, p2Scores, currentHole, p2, view]); // eslint-disable-line
+  }, [p1Scores, p2Scores, currentHole, p2, view, clinchedResult, continuePlayingRemaining]); // eslint-disable-line
 
   const setScore = (isP1, holeIdx, val) => {
     haptic('light');
@@ -583,19 +596,81 @@ export const MatchPlayScorer = ({ round, course, allPlayers, currentUser, schedu
   // Compute status live
   const status = p2
     ? calcMatchStatus(p1Scores, p2Scores, p1, p2, totalHoles, visitedHoles)
-    : { p1Holes: 0, p2Holes: 0, holesPlayed: 0, holesRemaining: totalHoles, holesUp: 0, leader: null, results: Array(totalHoles).fill(0), finished: false, allSquareFinished: false, dormie: false, winner: null };
+    : { p1Holes: 0, p2Holes: 0, holesPlayed: 0, holesRemaining: totalHoles, holesUp: 0, leader: null, results: Array(totalHoles).fill(0), finished: false, earlyFinish: false, allSquareFinished: false, dormie: false, winner: null };
+
+  const effectiveWinner = clinchedResult ? clinchedResult.winner : status.winner;
+  const effectiveSummary = clinchedResult ? clinchedResult.summary : matchLabel(status);
+
+  const captureClinchIfNeeded = (computedStatus, holeIndex) => {
+    if (!clinchedResult && computedStatus.earlyFinish && computedStatus.winner) {
+      setClinchedResult({
+        winner: computedStatus.winner,
+        summary: matchLabel(computedStatus),
+        clinchedAtHole: holeIndex + 1,
+      });
+    }
+  };
 
   const markVisitedAndAdvance = () => {
     haptic('medium');
-    // Mark current hole as visited, then check if match is now finished
     const newVisited = new Set([...visitedHoles, currentHole]);
     setVisitedHoles(newVisited);
-    // Recompute status with the updated visited set to check finish condition
     const updatedStatus = calcMatchStatus(p1Scores, p2Scores, p1, p2, totalHoles, newVisited);
-    if (updatedStatus.finished || currentHole >= totalHoles - 1) { setView('summary'); return; }
+
+    if (!clinchedResult && updatedStatus.earlyFinish && updatedStatus.winner) {
+      setClinchedResult({
+        winner: updatedStatus.winner,
+        summary: matchLabel(updatedStatus),
+        clinchedAtHole: currentHole + 1,
+      });
+    }
+
+    const canKeepPlayingRemaining = (updatedStatus.earlyFinish || !!clinchedResult) && currentHole < totalHoles - 1;
+    if (updatedStatus.finished && !(continuePlayingRemaining && canKeepPlayingRemaining)) {
+      setView('summary');
+      return;
+    }
+
+    if (currentHole >= p1Scores.length - 1) {
+      setView('summary');
+      return;
+    }
+
     const next = currentHole + 1;
     setCurrentHole(next);
     setVisitedHoles(new Set([...newVisited, next]));
+  };
+
+  const handleContinueRemainingHoles = () => {
+    haptic('medium');
+    const newVisited = new Set([...visitedHoles, currentHole]);
+    const updatedStatus = calcMatchStatus(p1Scores, p2Scores, p1, p2, totalHoles, newVisited);
+    if (!clinchedResult && updatedStatus.earlyFinish && updatedStatus.winner) {
+      setClinchedResult({
+        winner: updatedStatus.winner,
+        summary: matchLabel(updatedStatus),
+        clinchedAtHole: currentHole + 1,
+      });
+    }
+    setContinuePlayingRemaining(true);
+    const next = Math.min(totalHoles - 1, currentHole + 1);
+    setVisitedHoles(new Set([...newVisited, next]));
+    setCurrentHole(next);
+  };
+
+  const handleFinishClinchedNow = () => {
+    haptic('medium');
+    const newVisited = new Set([...visitedHoles, currentHole]);
+    const updatedStatus = calcMatchStatus(p1Scores, p2Scores, p1, p2, totalHoles, newVisited);
+    if (!clinchedResult && updatedStatus.earlyFinish && updatedStatus.winner) {
+      setClinchedResult({
+        winner: updatedStatus.winner,
+        summary: matchLabel(updatedStatus),
+        clinchedAtHole: currentHole + 1,
+      });
+    }
+    setVisitedHoles(newVisited);
+    setView('summary');
   };
 
   const handleNext = markVisitedAndAdvance;
@@ -635,9 +710,9 @@ export const MatchPlayScorer = ({ round, course, allPlayers, currentUser, schedu
       const rows = [
         { player: p1, scores: p1Scores, holeWins: status.p1Holes },
         { player: p2, scores: p2Scores, holeWins: status.p2Holes },
-      ].map(({ player, scores, holeWins }) => {
-        const won = (status.winner === 1 && player.id === p1.id) || (status.winner === 2 && player.id === p2.id);
-        const lost = status.winner !== null && !won;
+      ].map(({ player, scores }) => {
+        const won = (effectiveWinner === 1 && player.id === p1.id) || (effectiveWinner === 2 && player.id === p2.id);
+        const lost = effectiveWinner !== null && !won;
         return {
           round_id: realRoundId, player_id: player.id,
           scores,           // raw strokes per hole
@@ -653,16 +728,16 @@ export const MatchPlayScorer = ({ round, course, allPlayers, currentUser, schedu
 
       // Update the tournament match record so pool standings & finals seeding update
       if (scheduledMatch?.id) {
-        const winnerId = status.winner === 1 ? p1.id : status.winner === 2 ? p2.id : null;
+        const winnerId = effectiveWinner === 1 ? p1.id : effectiveWinner === 2 ? p2.id : null;
         const isP1Row = scheduledMatch.player1_id === p1.id;
 
         const { error: matchErr } = await supabase
           .from('matches')
           .update({
             winner_id: winnerId,
-            is_halved: status.winner === null,
+            is_halved: effectiveWinner === null,
             status: 'complete',
-            result_summary: matchLabel(status),
+            result_summary: effectiveSummary,
             p1_holes_won: isP1Row ? status.p1Holes : status.p2Holes,
             p2_holes_won: isP1Row ? status.p2Holes : status.p1Holes,
           })
@@ -676,7 +751,7 @@ export const MatchPlayScorer = ({ round, course, allPlayers, currentUser, schedu
       haptic('success');
 
       // Bag tag check
-      const winner = status.winner === 1 ? p1 : status.winner === 2 ? p2 : null;
+      const winner = effectiveWinner === 1 ? p1 : effectiveWinner === 2 ? p2 : null;
       setWinnerPlayer(winner);
       const tagged = [p1, p2].filter(p => (p?.bagTag ?? p?.bag_tag) != null);
       if (winner && tagged.length >= 2) { setView('bagtag'); return; }
@@ -700,6 +775,7 @@ export const MatchPlayScorer = ({ round, course, allPlayers, currentUser, schedu
       <div style={pageStyle}>
         <MatchSummary p1={p1} p2={p2 || { id: '?', name: 'Opponent' }}
           p1Scores={p1Scores} p2Scores={p2Scores} pars={pars} status={status}
+          clinchedResult={clinchedResult}
           onConfirm={handleSubmit} onBack={() => setView('scoring')}
           submitting={submitting} submitError={submitError}
           startingHole={round.starting_hole}
@@ -792,6 +868,8 @@ export const MatchPlayScorer = ({ round, course, allPlayers, currentUser, schedu
   const holeNum = currentHole + 1;
   const holeResult = status.results[currentHole];
   const statusLabel = matchLabel(status);
+  const hasEarlyClinch = !!(clinchedResult || status.earlyFinish);
+  const remainingHolesAfterCurrent = Math.max(0, totalHoles - holeNum);
 
   return (
     <div style={pageStyle}>
@@ -836,7 +914,14 @@ export const MatchPlayScorer = ({ round, course, allPlayers, currentUser, schedu
                   <span style={{ color: 'var(--text-primary)' }}>{statusLabel}</span>
                 </span>
             }
-            {status.finished && <span style={{ fontSize: 11, color: '#fbbf24', marginLeft: 8 }}>· Match over</span>}
+            {clinchedResult && (
+              <span style={{ fontSize: 11, color: '#fbbf24', marginLeft: 8 }}>
+                · Clinched ({clinchedResult.summary})
+              </span>
+            )}
+            {!clinchedResult && status.finished && (
+              <span style={{ fontSize: 11, color: '#fbbf24', marginLeft: 8 }}>· Match over</span>
+            )}
           </div>
 
           {/* Hole progress dots */}
@@ -902,31 +987,61 @@ export const MatchPlayScorer = ({ round, course, allPlayers, currentUser, schedu
 
       {/* Navigation */}
       <div style={{ position: 'fixed', bottom: 70, left: 0, right: 0, padding: '12px 20px', background: 'var(--bg-nav)', borderTop: '1px solid var(--border)', backdropFilter: 'blur(10px)' }}>
-        <div style={{ maxWidth: 520, margin: '0 auto', display: 'flex', gap: 10 }}>
-          <button onClick={handleBack} disabled={currentHole === 0} style={{
-            flex: 1, padding: '14px', borderRadius: 14,
-            background: 'var(--bg-card)', border: '1px solid var(--border-card)',
-            color: currentHole === 0 ? 'var(--text-muted)' : 'var(--text-primary)',
-            fontFamily: "'Syne', sans-serif", fontSize: 14, fontWeight: 700,
-            cursor: currentHole === 0 ? 'not-allowed' : 'pointer',
-            display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
-          }}>
-            <ChevronLeft size={16} /> Back
-          </button>
-          <button onClick={handleNext} style={{
-            flex: 2, padding: '14px', borderRadius: 14,
-            background: `linear-gradient(135deg, ${BRAND.primary}, ${BRAND.accent})`,
-            border: '1px solid rgba(74,222,128,0.3)', color: '#ffffff',
-            fontFamily: "'Syne', sans-serif", fontSize: 14, fontWeight: 700, cursor: 'pointer',
-            display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
-          }}>
-            {status.finished
-              ? <><Check size={15} /> Finish Match</>
-              : currentHole >= p1Scores.length - 1
-              ? <><Check size={15} /> View Summary</>
-              : <>Next Hole <ChevronRight size={16} /></>
-            }
-          </button>
+        <div style={{ maxWidth: 520, margin: '0 auto' }}>
+          {hasEarlyClinch && remainingHolesAfterCurrent > 0 && !continuePlayingRemaining && (
+            <div style={{
+              marginBottom: 10, padding: '10px 12px', borderRadius: 12,
+              background: 'rgba(251,191,36,0.1)', border: '1px solid rgba(251,191,36,0.28)',
+              display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10,
+            }}>
+              <div style={{ fontSize: 12, color: '#fbbf24', fontWeight: 600 }}>
+                Match won ({effectiveSummary}) · {remainingHolesAfterCurrent} hole{remainingHolesAfterCurrent === 1 ? '' : 's'} left
+              </div>
+              <button onClick={handleContinueRemainingHoles} style={{
+                padding: '6px 12px', borderRadius: 8,
+                background: 'rgba(251,191,36,0.18)', border: '1px solid rgba(251,191,36,0.4)',
+                color: '#fbbf24', fontSize: 11, fontWeight: 800, cursor: 'pointer', whiteSpace: 'nowrap',
+              }}>
+                Play Remaining Holes
+              </button>
+            </div>
+          )}
+          <div style={{ display: 'flex', gap: 10 }}>
+            <button onClick={handleBack} disabled={currentHole === 0} style={{
+              flex: 1, padding: '14px', borderRadius: 14,
+              background: 'var(--bg-card)', border: '1px solid var(--border-card)',
+              color: currentHole === 0 ? 'var(--text-muted)' : 'var(--text-primary)',
+              fontFamily: "'Syne', sans-serif", fontSize: 14, fontWeight: 700,
+              cursor: currentHole === 0 ? 'not-allowed' : 'pointer',
+              display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
+            }}>
+              <ChevronLeft size={16} /> Back
+            </button>
+            {hasEarlyClinch && remainingHolesAfterCurrent > 0 && continuePlayingRemaining && (
+              <button onClick={handleFinishClinchedNow} style={{
+                flex: 1, padding: '14px', borderRadius: 14,
+                background: 'var(--bg-card)', border: '1px solid rgba(251,191,36,0.35)',
+                color: '#fbbf24', fontFamily: "'Syne', sans-serif", fontSize: 13, fontWeight: 700,
+                cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
+              }}>
+                Summary
+              </button>
+            )}
+            <button onClick={handleNext} style={{
+              flex: 2, padding: '14px', borderRadius: 14,
+              background: `linear-gradient(135deg, ${BRAND.primary}, ${BRAND.accent})`,
+              border: '1px solid rgba(74,222,128,0.3)', color: '#ffffff',
+              fontFamily: "'Syne', sans-serif", fontSize: 14, fontWeight: 700, cursor: 'pointer',
+              display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
+            }}>
+              {status.finished && !continuePlayingRemaining
+                ? <><Check size={15} /> Finish Match</>
+                : currentHole >= p1Scores.length - 1
+                ? <><Check size={15} /> View Summary</>
+                : <>Next Hole <ChevronRight size={16} /></>
+              }
+            </button>
+          </div>
         </div>
       </div>
       <GlobalStyles />
