@@ -1,1125 +1,125 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../../supabaseClient';
-import { BRAND, formatName, formatDate } from '../../utils';
-import { Card, Badge, Button, SectionLabel, EmptyState, PageHeader, LogoWatermark } from '../../components/ui';
-import { StrokePlayScorer, listDrafts, clearDraft } from '../scoring/StrokePlayScorer';
-import { MatchPlayScorer, listMPDrafts, clearMPDraft } from '../scoring/MatchPlayScorer';
-import { AdminPanel } from './AdminPanel';
-import { vsParLabel, vsParColor, buildLeaderboard, parsToArray, totalPar } from '../../utils/strokeplay';
-import { calculatePoolStandings } from '../../utils/matchplayPools';
-import { Trophy, Calendar, Play, ChevronRight, Settings, ChevronLeft, AlertCircle } from 'lucide-react';
+import { BRAND, formatName, haptic } from '../../utils';
+import { parsToArray, applyHandicap, isJunior, vsParLabel, vsParColor } from '../../utils/strokeplay';
+import { ChevronLeft, ChevronRight, Check, X, Minus, Plus, UserPlus } from 'lucide-react';
+import { resolveBagTagChallenge, persistBagTagChallenge } from '../../utils/bagTags';
 
-// ─── ROUND CARD ───────────────────────────────────────────────────────────────
-const RoundCard = ({
-  round, index, course, myScore, isAdmin, onStart, onStatusChange,
-  isMatchplay, myMatch, opponent, poolName,
-}) => {
-  const statusColors = { upcoming: '#fbbf24', active: '#4ade80', complete: 'var(--text-muted)' };
-  const status = round.status || 'upcoming';
-  const [changingStatus, setChangingStatus] = useState(false);
+// ─── DRAFT PERSISTENCE ────────────────────────────────────────────────────────
+const MP_DRAFT_KEY = (roundId, userId) => `tdg-mp-draft-${roundId}-${userId}`;
 
-  const handleStatusChange = async (newStatus) => {
-    setChangingStatus(true);
-    await onStatusChange(round.id, newStatus);
-    setChangingStatus(false);
-  };
-
-  return (
-    <div style={{
-      background: 'var(--bg-card)', border: '1px solid var(--border)',
-      borderRadius: 16, padding: '16px', marginBottom: 10,
-    }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 12 }}>
-        <div>
-          <div style={{ fontSize: 16, fontWeight: 800, color: 'var(--text-primary)', fontFamily: "'Syne', sans-serif" }}>
-            Round {index + 1}
-            {round.round_type === 'finals' && (
-              <span style={{ marginLeft: 8, fontSize: 11, color: '#fbbf24' }}>🏆 Finals</span>
-            )}
-          </div>
-          <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 3 }}>
-            {formatDate(round.scheduled_date)} · {course?.name || '—'} · {round.total_holes} holes
-          </div>
-        </div>
-        <Badge label={status} color={statusColors[status]} />
-      </div>
-
-      {/* Matchplay fixture banner */}
-      {isMatchplay && (
-        <div style={{
-          background: 'var(--bg-input)', border: '1px solid var(--border)',
-          borderRadius: 10, padding: '9px 12px', marginBottom: 12,
-          display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-        }}>
-          {myMatch ? (
-            <>
-              <div style={{ fontSize: 13, color: 'var(--text-primary)' }}>
-                ⚔️ vs <strong>{formatName(opponent?.name || 'Opponent')}</strong>
-              </div>
-              <span style={{ fontSize: 11, fontWeight: 700, color: BRAND.light }}>
-                {myMatch.match_label || poolName || 'Matchplay'}
-              </span>
-            </>
-          ) : (
-            <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-              ⏸️ Bye week — no match scheduled for you this round
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Matchplay completed result */}
-      {isMatchplay && myMatch?.status === 'complete' ? (
-        <div style={{
-          background: 'rgba(74,222,128,0.06)', border: '1px solid rgba(74,222,128,0.15)',
-          borderRadius: 10, padding: '10px 14px',
-          display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-        }}>
-          <span style={{ fontSize: 13, color: 'var(--text-secondary)' }}>Match Result</span>
-          <span style={{
-            fontSize: 14, fontWeight: 800, fontFamily: "'Syne', sans-serif",
-            color: myMatch.is_halved ? '#fbbf24' : myMatch.winner_id === opponent?.id ? '#f87171' : '#4ade80',
-          }}>
-            {myMatch.is_halved
-              ? 'Halved'
-              : `${myMatch.winner_id === opponent?.id ? 'Lost' : 'Won'} (${myMatch.result_summary || 'Complete'})`}
-          </span>
-        </div>
-      ) : myScore ? (
-        <div style={{
-          background: 'rgba(74,222,128,0.06)', border: '1px solid rgba(74,222,128,0.15)',
-          borderRadius: 10, padding: '10px 14px',
-          display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-        }}>
-          <span style={{ fontSize: 13, color: 'var(--text-secondary)' }}>Your score</span>
-          <div style={{ display: 'flex', gap: 16, alignItems: 'center' }}>
-            <span style={{ fontSize: 13, color: 'var(--text-secondary)' }}>{myScore.total_strokes} strokes</span>
-            <span style={{ fontSize: 16, fontWeight: 800, color: vsParColor(myScore.vs_par), fontFamily: "'Syne', sans-serif" }}>
-              {vsParLabel(myScore.vs_par)}
-            </span>
-          </div>
-        </div>
-      ) : status === 'active' ? (
-        (!isMatchplay || myMatch) && (
-          <button onClick={() => onStart(round, myMatch)} style={{
-            width: '100%', padding: '12px', borderRadius: 12,
-            background: `linear-gradient(135deg, ${BRAND.primary}, ${BRAND.accent})`,
-            border: '1px solid rgba(74,222,128,0.3)',
-            color: 'var(--text-primary)', fontFamily: "'Syne', sans-serif", fontSize: 14, fontWeight: 700,
-            cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
-          }}>
-            <Play size={15} fill="currentColor" /> {isMatchplay ? 'Score This Match' : 'Score This Round'}
-          </button>
-        )
-      ) : status === 'complete' ? (
-        <div style={{ fontSize: 13, color: 'var(--text-muted)', textAlign: 'center', padding: '4px 0' }}>
-          No score recorded for you this round
-        </div>
-      ) : null}
-
-      {isAdmin && status !== 'complete' && (
-        <div style={{ display: 'flex', gap: 6, marginTop: 10 }}>
-          {status === 'upcoming' && (
-            <button
-              onClick={() => handleStatusChange('active')}
-              disabled={changingStatus}
-              style={{
-                flex: 1, padding: '7px', borderRadius: 8, fontSize: 11, fontWeight: 700,
-                background: BRAND.primary, border: '1px solid rgba(74,222,128,0.3)',
-                color: '#ffffff', cursor: 'pointer', fontFamily: "'Syne', sans-serif",
-              }}
-            >▶ Open Round</button>
-          )}
-          {status === 'active' && (
-            <button
-              onClick={() => handleStatusChange('complete')}
-              disabled={changingStatus}
-              style={{
-                flex: 1, padding: '7px', borderRadius: 8, fontSize: 11, fontWeight: 700,
-                background: 'rgba(251,191,36,0.1)', border: '1px solid rgba(251,191,36,0.3)',
-                color: '#fbbf24', cursor: 'pointer', fontFamily: "'Syne', sans-serif",
-              }}
-            >✓ Close Round</button>
-          )}
-        </div>
-      )}
-    </div>
-  );
+export const saveMPDraft = (roundId, userId, draft) => {
+  try { localStorage.setItem(MP_DRAFT_KEY(roundId, userId), JSON.stringify({ ...draft, savedAt: new Date().toISOString() })); } catch {}
+};
+export const loadMPDraft = (roundId, userId) => {
+  try { const r = localStorage.getItem(MP_DRAFT_KEY(roundId, userId)); return r ? JSON.parse(r) : null; } catch { return null; }
+};
+export const clearMPDraft = (roundId, userId) => {
+  try { localStorage.removeItem(MP_DRAFT_KEY(roundId, userId)); } catch {}
+};
+export const listMPDrafts = () => {
+  try {
+    return Object.keys(localStorage)
+      .filter(k => k.startsWith('tdg-mp-draft-'))
+      .map(k => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } })
+      .filter(Boolean).sort((a, b) => new Date(b.savedAt) - new Date(a.savedAt));
+  } catch { return []; }
+};
+const physicalBasket = (holeIdx, startingHole = 1, courseHoles = 9) => {
+  const count = courseHoles || 9;
+  return ((holeIdx + (startingHole - 1)) % count) + 1;
 };
 
-
-// ─── POOL STANDINGS TABLE (MATCHPLAY) ─────────────────────────────────────────
-const PoolStandingsTable = ({ poolStandings }) => {
-  if (!poolStandings || poolStandings.length === 0) {
-    return <EmptyState icon="🏊" title="No pools created yet" subtitle="Pools and standings will appear once the admin sets up the draw" />;
-  }
-
-  return (
-    <div>
-      {poolStandings.map(({ pool, standings }) => (
-        <div key={pool.id} style={{ marginBottom: 20 }}>
-          <div style={{
-            fontSize: 13, fontWeight: 800, color: BRAND.light,
-            fontFamily: "'Syne', sans-serif", marginBottom: 8, paddingLeft: 2,
-          }}>
-            {pool.name}
-          </div>
-          <div style={{
-            background: 'var(--bg-card)', border: '1px solid var(--border)',
-            borderRadius: 14, overflow: 'hidden',
-          }}>
-            <div style={{
-              display: 'grid', gridTemplateColumns: '24px 1fr 28px 28px 28px 36px 40px',
-              gap: 4, padding: '9px 12px', borderBottom: '1px solid var(--border)',
-            }}>
-              {['#', 'Player', 'P', 'W', 'L', '+/-', 'Pts'].map(h => (
-                <div key={h} style={{
-                  fontSize: 10, fontWeight: 700, color: 'var(--text-muted)',
-                  textTransform: 'uppercase', letterSpacing: 0.8,
-                  textAlign: h === 'Player' ? 'left' : 'center',
-                }}>
-                  {h}
-                </div>
-              ))}
-            </div>
-            {standings.map((row, idx) => {
-              const posColors = ['#fbbf24', 'var(--text-secondary)', '#cd7f32'];
-              return (
-                <div key={row.playerId} style={{
-                  display: 'grid', gridTemplateColumns: '24px 1fr 28px 28px 28px 36px 40px',
-                  gap: 4, padding: '11px 12px', alignItems: 'center',
-                  borderBottom: idx < standings.length - 1 ? '1px solid var(--border)' : 'none',
-                  background: idx === 0 ? 'rgba(251,191,36,0.04)' : 'transparent',
-                }}>
-                  <div style={{
-                    fontSize: 12, fontWeight: 800,
-                    color: idx < 3 ? posColors[idx] : 'var(--text-muted)',
-                    fontFamily: "'Syne', sans-serif",
-                  }}>
-                    {idx + 1}
-                  </div>
-                  <div style={{
-                    fontSize: 13, fontWeight: 600, color: 'var(--text-primary)',
-                    overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                  }}>
-                    {formatName(row.player?.name || 'Unknown')}
-                  </div>
-                  <div style={{ textAlign: 'center', fontSize: 12, color: 'var(--text-secondary)' }}>{row.played}</div>
-                  <div style={{ textAlign: 'center', fontSize: 12, color: '#4ade80', fontWeight: 600 }}>{row.wins}</div>
-                  <div style={{ textAlign: 'center', fontSize: 12, color: 'var(--text-secondary)' }}>{row.losses}</div>
-                  <div style={{
-                    textAlign: 'center', fontSize: 12, fontWeight: 700,
-                    color: row.holeDiff > 0 ? '#4ade80' : row.holeDiff < 0 ? '#f87171' : 'var(--text-muted)',
-                  }}>
-                    {row.holeDiff > 0 ? `+${row.holeDiff}` : row.holeDiff}
-                  </div>
-                  <div style={{
-                    textAlign: 'center', fontSize: 14, fontWeight: 800,
-                    color: BRAND.light, fontFamily: "'Syne', sans-serif",
-                  }}>
-                    {row.points}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      ))}
-      <div style={{ fontSize: 11, color: 'var(--text-muted)', textAlign: 'center', marginTop: 6 }}>
-        Win = 4 pts · Halve = 2 pts · Loss = 1 pt · No-show = 0 pts
-      </div>
-    </div>
-  );
+// ─── MATCHPLAY LOGIC ──────────────────────────────────────────────────────────
+// Derive per-hole result from strokes: 1 = p1 wins, 2 = p2 wins, 3 = halved, 0 = unplayed
+const holeWinner = (p1Strokes, p2Strokes, p1Player, p2Player) => {
+  if (p1Strokes == null || p2Strokes == null) return 0;
+  const a1 = applyHandicap(p1Strokes, p1Player);
+  const a2 = applyHandicap(p2Strokes, p2Player);
+  if (a1 < a2) return 1;
+  if (a2 < a1) return 2;
+  return 3; // halved
 };
 
-// ─── LEADERBOARD TABLE (STROKEPLAY) ───────────────────────────────────────────
-const LeaderboardTable = ({ entries, countRounds, totalRounds }) => {
-  if (entries.length === 0) {
-    return <EmptyState icon="📊" title="No scores yet" subtitle="Scores will appear here once rounds are submitted" />;
+// Compute running matchplay status from stroke arrays
+// visitedHoles: Set of hole indices the user has actually touched
+export const calcMatchStatus = (p1Scores, p2Scores, p1Player, p2Player, totalHoles, visitedHoles) => {
+  let p1Holes = 0, p2Holes = 0;
+  const results = [];
+  // Iterate over all entries including playoff holes (scores may be longer than totalHoles)
+  const len = Math.max(totalHoles, p1Scores.length, p2Scores.length);
+
+  for (let i = 0; i < len; i++) {
+    const visited = visitedHoles ? visitedHoles.has(i) : false;
+    if (!visited) { results.push(0); continue; }
+    const r = holeWinner(p1Scores[i], p2Scores[i], p1Player, p2Player);
+    results.push(r);
+    if (r === 1) p1Holes++;
+    else if (r === 2) p2Holes++;
   }
-  return (
-    <div>
-      <div style={{
-        background: 'var(--bg-card)', border: '1px solid var(--border)',
-        borderRadius: 14, overflow: 'hidden',
-      }}>
-        <div style={{
-          display: 'grid', gridTemplateColumns: '28px 1fr 48px 48px 52px',
-          gap: 4, padding: '10px 14px',
-          borderBottom: '1px solid var(--border)',
-        }}>
-          {['#', 'Player', 'Rnds', 'Stk', '+/-'].map(h => (
-            <div key={h} style={{ fontSize: 10, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: 1, textAlign: h === 'Player' ? 'left' : 'center' }}>
-              {h}
-            </div>
-          ))}
-        </div>
-        {entries.map((entry, i) => {
-          const posColors = ['#fbbf24', 'var(--text-secondary)', '#cd7f32'];
-          return (
-            <div key={entry.playerId} style={{
-              display: 'grid', gridTemplateColumns: '28px 1fr 48px 48px 52px',
-              gap: 4, padding: '12px 14px', alignItems: 'center',
-              borderBottom: i < entries.length - 1 ? '1px solid var(--border)' : 'none',
-              background: i === 0 ? 'rgba(251,191,36,0.04)' : 'transparent',
-            }}>
-              <div style={{ fontSize: 13, fontWeight: 800, color: i < 3 ? posColors[i] : 'var(--text-muted)', fontFamily: "'Syne', sans-serif" }}>{i + 1}</div>
-              <div>
-                <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--text-primary)' }}>
-                  {formatName(entry.player?.name || 'Unknown')}
-                </div>
-                {entry.roundsCounted < entry.roundsPlayed && (
-                  <div style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 1 }}>
-                    best {entry.roundsCounted} of {entry.roundsPlayed}
-                  </div>
-                )}
-              </div>
-              <div style={{ textAlign: 'center', fontSize: 13, color: 'var(--text-secondary)' }}>{entry.roundsPlayed}/{totalRounds}</div>
-              <div style={{ textAlign: 'center', fontSize: 13, color: 'var(--text-secondary)' }}>{entry.totalStrokes}</div>
-              <div style={{ textAlign: 'center', fontSize: 15, fontWeight: 800, color: vsParColor(entry.totalVsPar), fontFamily: "'Syne', sans-serif" }}>
-                {vsParLabel(entry.totalVsPar)}
-              </div>
-            </div>
-          );
-        })}
-      </div>
-      <div style={{ fontSize: 11, color: 'var(--text-muted)', textAlign: 'center', marginTop: 10 }}>
-        Best {countRounds} rounds counted · Handicap applied for Juniors
-      </div>
-    </div>
-  );
+
+  const regularHolesVisited = [...(visitedHoles || [])].filter(i => i < totalHoles).length;
+  const allRegularPlayed = regularHolesVisited === totalHoles;
+  const playoffHolesVisited = [...(visitedHoles || [])].filter(i => i >= totalHoles);
+  const holesPlayed = results.filter(r => r !== 0).length;
+  const holesRemaining = Math.max(0, totalHoles - regularHolesVisited);
+  const diff = p1Holes - p2Holes;
+  const holesUp = Math.abs(diff);
+  const leader = diff > 0 ? 1 : diff < 0 ? 2 : null;
+
+  // Match is finished if: lead > holes remaining in regulation, OR a playoff hole was decisive
+  const finishedInRegulation = holesRemaining === 0 && holesUp > 0 && allRegularPlayed;
+  const finishedInPlayoff = playoffHolesVisited.length > 0 && leader !== null &&
+    playoffHolesVisited[playoffHolesVisited.length - 1] === (len - 1) &&
+    results[len - 1] !== 3 && results[len - 1] !== 0;
+  const earlyFinish = holesUp > holesRemaining && holesRemaining >= 0 && regularHolesVisited > 0;
+  const finished = earlyFinish || finishedInRegulation || finishedInPlayoff;
+
+  // All square after regulation = needs playoff
+  const allSquareFinished = allRegularPlayed && diff === 0 && playoffHolesVisited.length === 0;
+  // Halved playoff hole = needs another
+  const playoffHalved = playoffHolesVisited.length > 0 && !finishedInPlayoff && allRegularPlayed;
+
+  const dormie = !finished && !allSquareFinished && leader !== null && holesUp === holesRemaining && regularHolesVisited > 0;
+
+  return { p1Holes, p2Holes, holesPlayed, holesRemaining, holesUp, leader, results,
+           finished, earlyFinish, allSquareFinished, playoffHalved, dormie,
+           playoffCount: playoffHolesVisited.length,
+           winner: finished ? leader : null };
 };
 
-// ─── ROUND RESULTS ────────────────────────────────────────────────────────────
-const RoundResults = ({ round, roundScores, roundMatches, pools, players, course, isMatchplay, onBack }) => {
-  const sorted = [...roundScores].sort((a, b) => a.vs_par - b.vs_par);
-
-  return (
-    <div style={{ padding: '0 20px 20px' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 20, paddingTop: 8 }}>
-        <button onClick={onBack} style={{ background: 'none', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer', fontSize: 22 }}>‹</button>
-        <div>
-          <div style={{ fontSize: 18, fontWeight: 800, color: 'var(--text-primary)', fontFamily: "'Syne', sans-serif" }}>Round Results</div>
-          <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{formatDate(round.scheduled_date)} · {course?.name}</div>
-        </div>
-      </div>
-
-      {isMatchplay ? (
-        roundMatches.length === 0 ? (
-          <EmptyState icon="⚔️" title="No matches scheduled" subtitle="No matchplay fixtures found for this round" />
-        ) : (
-          <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 14, overflow: 'hidden' }}>
-            {roundMatches.map((m, i) => {
-              const p1 = players.find(p => p.id === m.player1_id);
-              const p2 = players.find(p => p.id === m.player2_id);
-              const pool = pools.find(pl => pl.id === m.pool_id);
-              return (
-                <div key={m.id} style={{
-                  padding: '12px 14px',
-                  borderBottom: i < roundMatches.length - 1 ? '1px solid var(--border)' : 'none',
-                }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                    <span style={{ fontSize: 11, fontWeight: 700, color: BRAND.light }}>
-                      {m.match_label || pool?.name || 'Matchplay'}
-                    </span>
-                    <span style={{ fontSize: 11, color: m.status === 'complete' ? '#4ade80' : 'var(--text-muted)' }}>
-                      {m.status === 'complete' ? (m.result_summary || 'Complete') : 'Scheduled'}
-                    </span>
-                  </div>
-                  <div style={{ fontSize: 14, color: 'var(--text-primary)' }}>
-                    <strong style={{ color: m.winner_id === m.player1_id ? '#fbbf24' : 'var(--text-primary)' }}>
-                      {formatName(p1?.name || 'TBD')}
-                    </strong>
-                    {' vs '}
-                    <strong style={{ color: m.winner_id === m.player2_id ? '#fbbf24' : 'var(--text-primary)' }}>
-                      {formatName(p2?.name || 'TBD')}
-                    </strong>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )
-      ) : sorted.length === 0 ? (
-        <EmptyState icon="📋" title="No scores yet" subtitle="Scores will appear here once submitted" />
-      ) : (
-        <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 14, overflow: 'hidden' }}>
-          <div style={{ display: 'grid', gridTemplateColumns: '28px 1fr 52px 52px', gap: 4, padding: '10px 14px', borderBottom: '1px solid var(--border)' }}>
-            {['#', 'Player', 'Strokes', '+/-'].map(h => (
-              <div key={h} style={{ fontSize: 10, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: 1, textAlign: h === 'Player' ? 'left' : 'center' }}>{h}</div>
-            ))}
-          </div>
-          {sorted.map((rs, i) => {
-            const player = players.find(p => p.id === rs.player_id);
-            return (
-              <div key={rs.id || rs.player_id} style={{
-                display: 'grid', gridTemplateColumns: '28px 1fr 52px 52px',
-                gap: 4, padding: '12px 14px', alignItems: 'center',
-                borderBottom: i < sorted.length - 1 ? '1px solid var(--border)' : 'none',
-                background: i === 0 ? 'rgba(251,191,36,0.04)' : 'transparent',
-              }}>
-                <div style={{ fontSize: 13, fontWeight: 800, color: i < 3 ? ['#fbbf24','var(--text-secondary)','#cd7f32'][i] : 'var(--text-muted)', fontFamily: "'Syne', sans-serif" }}>{i + 1}</div>
-                <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--text-primary)' }}>{formatName(player?.name || 'Unknown')}</div>
-                <div style={{ textAlign: 'center', fontSize: 13, color: 'var(--text-secondary)' }}>{rs.total_strokes}</div>
-                <div style={{ textAlign: 'center', fontSize: 15, fontWeight: 800, color: vsParColor(rs.vs_par), fontFamily: "'Syne', sans-serif" }}>{vsParLabel(rs.vs_par)}</div>
-              </div>
-            );
-          })}
-        </div>
-      )}
-    </div>
-  );
+// "3&2", "1 Up", "All Square", "Dormie 2"
+const matchLabel = (status) => {
+  if (status.allSquareFinished) return 'All Square';
+  if (status.playoffHalved) return `Playoff hole ${status.playoffCount} — halved`;
+  if (status.finished && status.winner) {
+    if (status.playoffCount > 0) return `Won on playoff hole ${status.playoffCount}`;
+    return `${status.holesUp}&${status.holesRemaining}`;
+  }
+  if (status.holesPlayed === 0) return 'Not started';
+  if (status.leader === null) return 'All Square';
+  if (status.dormie) return `Dormie ${status.holesUp}`;
+  return `${status.holesUp} Up`;
 };
 
-// ─── CASUAL ROUND PICKER ──────────────────────────────────────────────────────
-const CasualRoundPicker = ({ courses, onStart, onBack }) => {
-  const [courseId, setCourseId] = useState(courses[0]?.id || '');
-  const [totalHoles, setTotalHoles] = useState(18);
-  const [startingHole, setStartingHole] = useState(1);
-  const [scoringFormat, setScoringFormat] = useState('strokeplay');
-  const selectedCourse = courses.find(c => c.id === courseId);
-
-  const handleStart = () => {
-    if (!selectedCourse) return;
-    const casualRound = {
-      id: `casual-${Date.now()}`,
-      course_id: courseId,
-      scheduled_date: new Date().toISOString(),
-      total_holes: totalHoles,
-      starting_hole: startingHole,
-      status: 'active',
-      tournament_id: null,
-      scoring_format: scoringFormat,
-    };
-    onStart(casualRound, selectedCourse, scoringFormat);
-  };
-
-  const selectStyle = {
-    width: '100%', padding: '12px 14px', borderRadius: 12,
-    background: 'var(--bg-input)', border: '1px solid var(--border-card)',
-    color: 'var(--text-primary)', fontFamily: "'DM Sans', sans-serif", fontSize: 14, outline: 'none',
-  };
-  const labelStyle = { fontSize: 11, fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: 1, marginBottom: 8, display: 'block' };
-
-  return (
-    <div style={{ padding: '0 20px 20px' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 24, paddingTop: 8 }}>
-        <button onClick={onBack} style={{ background: 'none', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer' }}>
-          <ChevronLeft size={22} />
-        </button>
-        <div>
-          <div style={{ fontSize: 18, fontWeight: 800, color: 'var(--text-primary)', fontFamily: "'Syne', sans-serif" }}>Casual Round</div>
-          <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Score outside a tournament</div>
-        </div>
-      </div>
-
-      <div style={{ marginBottom: 16 }}>
-        <label style={labelStyle}>Course</label>
-        <select value={courseId} onChange={e => setCourseId(e.target.value)} style={selectStyle}>
-          {courses.map(c => <option key={c.id} value={c.id} style={{ background: 'var(--bg-nav)' }}>{c.name}</option>)}
-        </select>
-      </div>
-
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 24 }}>
-        <div>
-          <label style={labelStyle}>Holes</label>
-          <select value={totalHoles} onChange={e => setTotalHoles(parseInt(e.target.value))} style={selectStyle}>
-            <option value={9} style={{ background: 'var(--bg-nav)' }}>9 holes</option>
-            <option value={18} style={{ background: 'var(--bg-nav)' }}>18 holes</option>
-          </select>
-        </div>
-        <div>
-          <label style={labelStyle}>Start Hole</label>
-          <select value={startingHole} onChange={e => setStartingHole(parseInt(e.target.value))} style={selectStyle}>
-            {[1,2,3,4,5,6,7,8,9,10].map(n => <option key={n} value={n} style={{ background: 'var(--bg-nav)' }}>Hole {n}</option>)}
-          </select>
-        </div>
-      </div>
-
-      {courses.length === 0 && (
-        <div style={{
-          background: 'rgba(251,191,36,0.1)', border: '1px solid rgba(251,191,36,0.2)',
-          borderRadius: 12, padding: '12px 16px', marginBottom: 16,
-          display: 'flex', gap: 10, alignItems: 'flex-start',
-        }}>
-          <AlertCircle size={16} color="#fbbf24" style={{ flexShrink: 0, marginTop: 1 }} />
-          <span style={{ fontSize: 13, color: '#fbbf24' }}>No courses yet. Ask an admin to add courses first.</span>
-        </div>
-      )}
-
-      <div style={{ marginBottom: 20 }}>
-        <label style={labelStyle}>Scoring Format</label>
-        <div style={{ display: 'flex', gap: 8 }}>
-          {[['strokeplay', '📊 Stroke Play'], ['matchplay', '⚔️ Match Play']].map(([fmt, label]) => (
-            <button key={fmt} onClick={() => setScoringFormat(fmt)} style={{
-              flex: 1, padding: '12px 8px', borderRadius: 12, cursor: 'pointer',
-              background: scoringFormat === fmt ? (fmt === 'matchplay' ? 'rgba(248,113,113,0.12)' : `rgba(74,222,128,0.12)`) : 'var(--text-muted)',
-              border: `1px solid ${scoringFormat === fmt ? (fmt === 'matchplay' ? 'rgba(248,113,113,0.35)' : 'rgba(74,222,128,0.35)') : 'var(--text-muted)'}`,
-              color: scoringFormat === fmt ? 'var(--text-primary)' : 'var(--text-secondary)',
-              fontFamily: "'DM Sans', sans-serif", fontSize: 13, fontWeight: 600,
-            }}>
-              {label}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <button onClick={handleStart} disabled={!selectedCourse} style={{
-        width: '100%', padding: '15px', borderRadius: 14,
-        background: selectedCourse ? `linear-gradient(135deg, ${BRAND.primary}, ${BRAND.accent})` : 'var(--text-muted)',
-        border: selectedCourse ? '1px solid rgba(74,222,128,0.3)' : '1px solid var(--border)',
-        color: selectedCourse ? '#ffffff' : 'var(--text-muted)', fontFamily: "'Syne', sans-serif", fontSize: 15, fontWeight: 700,
-        cursor: selectedCourse ? 'pointer' : 'not-allowed',
-        display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
-      }}>
-        <Play size={16} fill="currentColor" /> {scoringFormat === 'matchplay' ? 'Start Match' : 'Start Scorecard'}
-      </button>
-    </div>
-  );
+// Score colour relative to par (for the scorecard cells)
+const scoreColor = (strokes, par) => {
+  if (strokes == null) return 'var(--text-muted)';
+  const d = strokes - par;
+  if (d <= -2) return '#fbbf24'; // eagle+
+  if (d === -1) return '#4ade80'; // birdie
+  if (d === 0)  return 'var(--text-primary)'; // par
+  if (d === 1)  return '#fb923c'; // bogey
+  return '#f87171'; // double+
 };
 
-// ─── LIVE LEADERBOARD ─────────────────────────────────────────────────────────
-const LiveLeaderboard = ({ rounds, courses, players, currentUser }) => {
-  const [liveData, setLiveData] = useState({});
-  const [expanded, setExpanded] = useState(null);
-  const [batterySave, setBatterySave] = useState(false);
-  const intervalRef = useRef(null);
-
-  const activeRounds = rounds.filter(r => r.status === 'active');
-
-  const fetchLiveScores = useCallback(async () => {
-    if (activeRounds.length === 0) return;
-    const ids = activeRounds.map(r => r.id);
-    const { data } = await supabase
-      .from('round_scores')
-      .select('round_id, player_id, scores, total_strokes, vs_par, submitted_at')
-      .in('round_id', ids);
-    if (!data) return;
-
-    const grouped = {};
-    ids.forEach(id => { grouped[id] = []; });
-    data.forEach(s => { if (grouped[s.round_id]) grouped[s.round_id].push(s); });
-    setLiveData(prev => {
-      const next = { ...prev };
-      ids.forEach(id => { next[id] = { scores: grouped[id], lastUpdated: new Date() }; });
-      return next;
-    });
-  }, [activeRounds.map(r => r.id).join(',')]);
-
-  useEffect(() => {
-    fetchLiveScores();
-    if (!batterySave) {
-      intervalRef.current = setInterval(fetchLiveScores, 60000);
-    }
-    return () => clearInterval(intervalRef.current);
-  }, [fetchLiveScores, batterySave]);
-
-  if (activeRounds.length === 0) {
-    return (
-      <div style={{
-        background: 'var(--bg-card)', border: '1px solid var(--border)',
-        borderRadius: 16, padding: '32px 20px', textAlign: 'center', marginTop: 8,
-      }}>
-        <div style={{ fontSize: 32, marginBottom: 10 }}>🏌️</div>
-        <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--text-secondary)' }}>No active rounds</div>
-        <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4 }}>Live scores appear here when a round is opened</div>
-      </div>
-    );
-  }
-
-  return (
-    <div>
-      {activeRounds.map(round => {
-        const course = courses.find(c => c.id === round.course_id);
-        const pars = course ? parsToArray(
-          typeof course.pars === 'string' ? JSON.parse(course.pars) : (course.pars || {}),
-          round.starting_hole || 1, round.total_holes || 18
-        ) : Array(round.total_holes || 18).fill(3);
-        const totalParVal = totalPar(pars);
-        const roundScores = liveData[round.id]?.scores || [];
-        const lastUpdated = liveData[round.id]?.lastUpdated;
-
-        const entries = roundScores.map(s => {
-          const player = players.find(p => p.id === s.player_id);
-          const holes = Array.isArray(s.scores) ? s.scores : (s.scores ? JSON.parse(s.scores) : []);
-          const playedHoles = holes.filter(h => h != null && h > 0);
-          const holesThru = playedHoles.length;
-          const submitted = !!s.submitted_at && holesThru >= pars.length;
-
-          let liveVsPar = 0;
-          playedHoles.forEach((strokes, i) => { liveVsPar += strokes - (pars[i] ?? 3); });
-
-          return {
-            player, playerId: s.player_id,
-            holesThru, submitted, liveVsPar,
-            totalStrokes: playedHoles.reduce((a, b) => a + b, 0),
-            isMe: s.player_id === currentUser.id,
-          };
-        }).sort((a, b) => {
-          if (a.submitted && !b.submitted) return -1;
-          if (!a.submitted && b.submitted) return 1;
-          if (a.liveVsPar !== b.liveVsPar) return a.liveVsPar - b.liveVsPar;
-          return b.holesThru - a.holesThru;
-        });
-
-        const isExpanded = expanded === round.id;
-
-        return (
-          <div key={round.id} style={{ marginBottom: 16 }}>
-            <div style={{
-              background: 'rgba(74,222,128,0.06)', border: '1px solid rgba(74,222,128,0.15)',
-              borderRadius: isExpanded ? '14px 14px 0 0' : 14, padding: '12px 16px',
-              display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-              cursor: 'pointer',
-            }} onClick={() => setExpanded(isExpanded ? null : round.id)}>
-              <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <div style={{ width: 8, height: 8, borderRadius: '50%', background: '#4ade80', boxShadow: '0 0 6px #4ade80' }} />
-                  <span style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-primary)', fontFamily: "'Syne', sans-serif" }}>
-                    LIVE · {course?.name || 'Unknown course'}
-                  </span>
-                </div>
-                <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 3, paddingLeft: 16 }}>
-                  {round.total_holes} holes · Par {totalParVal} · {entries.length} player{entries.length !== 1 ? 's' : ''}
-                  {lastUpdated && <span> · updated {Math.round((new Date() - lastUpdated) / 1000)}s ago</span>}
-                </div>
-              </div>
-              <span style={{ color: 'var(--text-muted)', fontSize: 16 }}>{isExpanded ? '▲' : '▼'}</span>
-            </div>
-
-            {isExpanded && (
-              <div style={{
-                background: 'var(--bg-card)', border: '1px solid rgba(74,222,128,0.1)',
-                borderTop: 'none', borderRadius: '0 0 14px 14px', overflow: 'hidden',
-              }}>
-                <div style={{
-                  display: 'grid', gridTemplateColumns: '28px 1fr 52px 48px 56px',
-                  gap: 4, padding: '8px 14px',
-                  borderBottom: '1px solid var(--border)',
-                  background: 'rgba(0,0,0,0.2)',
-                }}>
-                  {['#', 'Player', 'Thru', 'Stk', '+/-'].map(h => (
-                    <div key={h} style={{ fontSize: 10, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: 1, textAlign: h === 'Player' ? 'left' : 'center' }}>{h}</div>
-                  ))}
-                </div>
-
-                {entries.length === 0 ? (
-                  <div style={{ padding: '20px', textAlign: 'center', fontSize: 13, color: 'var(--text-muted)' }}>
-                    Waiting for scores...
-                  </div>
-                ) : (
-                  entries.map((entry, i) => (
-                    <div key={entry.playerId} style={{
-                      display: 'grid', gridTemplateColumns: '28px 1fr 52px 48px 56px',
-                      gap: 4, padding: '11px 14px', alignItems: 'center',
-                      borderBottom: i < entries.length - 1 ? '1px solid var(--border)' : 'none',
-                      background: entry.isMe ? 'rgba(74,222,128,0.04)' : 'transparent',
-                    }}>
-                      <div style={{ fontSize: 12, fontWeight: 800, color: i < 3 ? ['#fbbf24','var(--text-secondary)','#cd7f32'][i] : 'var(--text-muted)', fontFamily: "'Syne', sans-serif", textAlign: 'center' }}>
-                        {i + 1}
-                      </div>
-                      <div>
-                        <div style={{ fontSize: 13, fontWeight: entry.isMe ? 700 : 500, color: entry.isMe ? BRAND.light : 'var(--text-primary)' }}>
-                          {formatName(entry.player?.name || 'Unknown')}
-                          {entry.isMe && <span style={{ fontSize: 10, color: BRAND.light, marginLeft: 4 }}>you</span>}
-                        </div>
-                        {entry.submitted && (
-                          <div style={{ fontSize: 10, color: '#4ade80', marginTop: 1 }}>✓ Finished</div>
-                        )}
-                      </div>
-                      <div style={{ textAlign: 'center', fontSize: 12, color: 'var(--text-secondary)' }}>
-                        {entry.submitted ? 'F' : entry.holesThru === 0 ? '-' : entry.holesThru}
-                      </div>
-                      <div style={{ textAlign: 'center', fontSize: 12, color: 'var(--text-secondary)' }}>
-                        {entry.holesThru > 0 ? entry.totalStrokes : '-'}
-                      </div>
-                      <div style={{ textAlign: 'center', fontSize: 14, fontWeight: 800, color: entry.holesThru > 0 ? vsParColor(entry.liveVsPar) : 'var(--text-muted)', fontFamily: "Arial, sans-serif" }}>
-                        {entry.holesThru > 0 ? vsParLabel(entry.liveVsPar) : '-'}
-                      </div>
-                    </div>
-                  ))
-                )}
-
-                <div style={{ padding: '10px 14px', borderTop: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <button onClick={(e) => { e.stopPropagation(); setBatterySave(b => !b); }} style={{
-                    padding: '5px 12px', borderRadius: 8, fontSize: 11, fontWeight: 700,
-                    background: batterySave ? 'rgba(251,191,36,0.12)' : 'var(--text-muted)',
-                    border: batterySave ? '1px solid rgba(251,191,36,0.3)' : '1px solid var(--border)',
-                    color: batterySave ? '#fbbf24' : 'var(--text-muted)',
-                    cursor: 'pointer', fontFamily: "'DM Sans', sans-serif",
-                    display: 'flex', alignItems: 'center', gap: 4,
-                  }}>
-                    🔋 {batterySave ? 'Battery save ON' : 'Battery save'}
-                  </button>
-                  <button onClick={(e) => { e.stopPropagation(); fetchLiveScores(); }} style={{
-                    padding: '5px 12px', borderRadius: 8, fontSize: 11, fontWeight: 700,
-                    background: 'rgba(74,222,128,0.08)', border: '1px solid rgba(74,222,128,0.2)',
-                    color: '#4ade80', cursor: 'pointer', fontFamily: "'DM Sans', sans-serif",
-                    display: 'flex', alignItems: 'center', gap: 4,
-                  }}>
-                    ↻ Refresh
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-        );
-      })}
-    </div>
-  );
-};
-
-// ─── MAIN MATCHES PAGE ────────────────────────────────────────────────────────
-export const MatchesPage = ({ currentUser, isAdmin, courses, tournaments, players, onDataChanged, updateUser, initialTab }) => {
-  const [activeTab, setActiveTab] = useState(initialTab || 'rounds');
-  const [rounds, setRounds] = useState([]);
-  const [roundScores, setRoundScores] = useState([]);
-  const [matches, setMatches] = useState([]);
-  const [pools, setPools] = useState([]);
-  const [poolPlayers, setPoolPlayers] = useState([]);
-  const [activeTournament, setActiveTournament] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [scoringRound, setScoringRound] = useState(null);
-  const [scoringCourse, setScoringCourse] = useState(null);
-  const [scoringMatch, setScoringMatch] = useState(null);
-  const [scoringFormat, setScoringFormat] = useState('strokeplay');
-  const [savedDraft, setSavedDraft] = useState(() => {
-    const spDrafts = listDrafts().map(d => ({ ...d, scoringFormat: 'strokeplay' }));
-    const mpDrafts = listMPDrafts().map(d => ({ ...d, scoringFormat: 'matchplay' }));
-    const all = [...spDrafts, ...mpDrafts].sort((a, b) => new Date(b.savedAt) - new Date(a.savedAt));
-    return all.length > 0 ? all[0] : null;
-  });
-  const [viewingRound, setViewingRound] = useState(null);
-  const [showCasualPicker, setShowCasualPicker] = useState(false);
-  const [localTournaments, setLocalTournaments] = useState(tournaments || []);
-
-  const tournamentsKey = (tournaments || []).map(t => t.id + t.status).join(',');
-  useEffect(() => {
-    const visible = (tournaments || []).filter(t => isAdmin || t.status !== 'draft');
-    setLocalTournaments(visible);
-  },
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  [tournamentsKey, isAdmin]);
-
-  useEffect(() => {
-    const active = localTournaments.find(t => t.status === 'active');
-    const upcoming = localTournaments.find(t => t.status === 'upcoming');
-    setActiveTournament(active || upcoming || localTournaments.filter(t => t.status !== 'draft')[0] || null);
-  }, [localTournaments]);
-
-  const loadData = useCallback(async () => {
-    if (!activeTournament) { setLoading(false); return; }
-    setLoading(true);
-    try {
-      const [{ data: roundsData }, { data: matchData }, { data: poolData }] = await Promise.all([
-        supabase.from('rounds').select('*').eq('tournament_id', activeTournament.id).order('scheduled_date'),
-        supabase.from('matches').select('*').eq('tournament_id', activeTournament.id),
-        supabase.from('pools').select('*').eq('tournament_id', activeTournament.id).order('name'),
-      ]);
-
-      setMatches(matchData || []);
-      setPools(poolData || []);
-
-      if (poolData && poolData.length > 0) {
-        const { data: ppData } = await supabase
-          .from('pool_players')
-          .select('*')
-          .in('pool_id', poolData.map(p => p.id));
-        setPoolPlayers(ppData || []);
-      } else {
-        setPoolPlayers([]);
-      }
-
-      if (roundsData && roundsData.length > 0) {
-        setRounds(roundsData);
-        const { data: scores } = await supabase
-          .from('round_scores')
-          .select('*')
-          .in('round_id', roundsData.map(r => r.id));
-        setRoundScores(scores || []);
-      } else {
-        setRounds([]);
-        setRoundScores([]);
-      }
-    } catch (err) {
-      console.error('Error loading rounds:', err);
-    } finally {
-      setLoading(false);
-    }
-  }, [activeTournament]);
-
-  useEffect(() => { loadData(); }, [loadData]);
-
-  const handleRoundStatusChange = async (roundId, newStatus) => {
-    const { error } = await supabase.from('rounds').update({ status: newStatus }).eq('id', roundId);
-    if (!error) setRounds(prev => prev.map(r => r.id === roundId ? { ...r, status: newStatus } : r));
-  };
-
-  const handleResumeDraft = () => {
-    if (!savedDraft) return;
-    const holeCount = savedDraft.scoringFormat === 'matchplay'
-      ? (savedDraft.holeResults?.length || 18)
-      : (savedDraft.scores ? Object.values(savedDraft.scores)[0]?.length || 18 : 18);
-    const round = rounds.find(r => r.id === savedDraft.roundId)
-      || { id: savedDraft.roundId, course_id: savedDraft.courseId, total_holes: savedDraft.totalHoles || holeCount, starting_hole: savedDraft.startingHole || 1, status: 'active' };
-    const course = courses.find(c => c.id === savedDraft.courseId)
-      || { id: savedDraft.courseId, name: savedDraft.courseName || 'Unknown', pars: {} };
-    const scheduledMatch = matches.find(m => m.round_id === round.id && (m.player1_id === currentUser.id || m.player2_id === currentUser.id)) || null;
-    setScoringFormat(savedDraft.scoringFormat || 'strokeplay');
-    setScoringCourse(course);
-    setScoringMatch(scheduledMatch);
-    setScoringRound(round);
-  };
-
-  const handleDiscardDraft = () => {
-    if (savedDraft) {
-      if (savedDraft.scoringFormat === 'matchplay') clearMPDraft(savedDraft.roundId, savedDraft.userId || currentUser.id);
-      else clearDraft(savedDraft.roundId, savedDraft.userId || currentUser.id);
-    }
-    setSavedDraft(null);
-  };
-
-  const handleScoringComplete = () => {
-    setScoringRound(null);
-    setScoringCourse(null);
-    setScoringMatch(null);
-    setSavedDraft(null);
-    loadData();
-    onDataChanged?.();
-  };
-
-  const handleStartRound = (round, scheduledMatch = null) => {
-    const course = courses.find(c => c.id === round.course_id);
-    const tournament = localTournaments.find(t => t.id === round.tournament_id);
-	 const fmt = round.scoring_format || (tournament?.format === 'matchplay' ? 'matchplay' : 'strokeplay');
-    setScoringFormat(fmt);
-    setScoringCourse(course);
-    setScoringMatch(scheduledMatch);
-    setScoringRound(round);
-  };
-
-  const handleStartCasual = (round, course, format = 'strokeplay') => {
-    setShowCasualPicker(false);
-    setScoringFormat(format);
-    setScoringCourse(course);
-    setScoringMatch(null);
-    setScoringRound(round);
-  };
-
-  const isMatchplay = activeTournament?.format === 'matchplay';
-  const countRounds = activeTournament?.count_rounds || 6;
-  const leaderboard = buildLeaderboard(roundScores, players || [], countRounds);
-  const poolStandings = isMatchplay ? calculatePoolStandings(pools, poolPlayers, matches, players || []) : [];
-
-  // Scoring view
-  if (scoringRound && scoringCourse) {
-    const scorerProps = {
-      round: scoringRound,
-      course: scoringCourse,
-      allPlayers: players || [],
-      currentUser,
-      scheduledMatch: scoringMatch,
-      onComplete: handleScoringComplete,
-      updateUser,
-      onBack: () => { setScoringRound(null); setScoringCourse(null); setScoringMatch(null); },
-    };
-    return (
-      <div style={pageStyle}>
-        {scoringFormat === 'matchplay'
-          ? <MatchPlayScorer {...scorerProps} />
-          : <StrokePlayScorer {...scorerProps} />
-        }
-        <GlobalStyles />
-      </div>
-    );
-  }
-
-  // Casual round picker
-  if (showCasualPicker) {
-    return (
-      <div style={pageStyle}>
-        <div style={{ paddingTop: 52 }}>
-          <CasualRoundPicker
-            courses={courses}
-            onStart={handleStartCasual}
-            onBack={() => setShowCasualPicker(false)}
-          />
-        </div>
-        <GlobalStyles />
-      </div>
-    );
-  }
-
-  // Round results
-  if (viewingRound) {
-    const course = courses.find(c => c.id === viewingRound.course_id);
-    const scores = roundScores.filter(s => s.round_id === viewingRound.id);
-    const rMatches = matches.filter(m => m.round_id === viewingRound.id);
-    return (
-      <div style={pageStyle}>
-        <div style={{ paddingTop: 52 }}>
-          <RoundResults
-            round={viewingRound}
-            roundScores={scores}
-            roundMatches={rMatches}
-            pools={pools}
-            players={players || []}
-            course={course}
-            isMatchplay={isMatchplay}
-            onBack={() => setViewingRound(null)}
-          />
-        </div>
-        <GlobalStyles />
-      </div>
-    );
-  }
-
-  // Admin panel
-  if (activeTab === 'admin' && isAdmin) {
-    return (
-      <div style={pageStyle}>
-        <div style={{ paddingTop: 50 }}>
-          <AdminPanel
-            currentUser={currentUser}
-            tournaments={localTournaments}
-            rounds={rounds}
-            courses={courses}
-            players={players || []}
-            onDataChanged={() => { loadData(); onDataChanged?.(); }}
-          />
-        </div>
-        <SubTabBar activeTab={activeTab} setActiveTab={setActiveTab} isAdmin={isAdmin} isMatchplay={isMatchplay} />
-        <GlobalStyles />
-      </div>
-    );
-  }
-
-  return (
-    <div style={pageStyle}>
-      {/* Header */}
-      <div style={{
-        background: 'var(--bg-header)',
-        padding: '36px 20px 14px',
-        borderBottom: '1px solid var(--border)',
-        position: 'relative', overflow: 'hidden',
-      }}>
-        <LogoWatermark size={110} opacity={0.08} style={{ position: 'absolute', right: -20, top: '50%', transform: 'translateY(-50%)', zIndex: 0 }} />
-        <div style={{ maxWidth: 520, margin: '0 auto' }}>
-          <div style={{ fontSize: 11, fontWeight: 700, color: BRAND.light, textTransform: 'uppercase', letterSpacing: 2, marginBottom: 4 }}>
-            🥏 Matches
-          </div>
-          {activeTournament ? (
-            <>
-              <div style={{ fontSize: 22, fontWeight: 800, color: 'var(--text-primary)', fontFamily: "'Syne', sans-serif" }}>
-                {activeTournament.name}
-              </div>
-              <div style={{ display: 'flex', gap: 8, marginTop: 6, alignItems: 'center' }}>
-                <Badge label={activeTournament.status} color={activeTournament.status === 'active' ? '#4ade80' : '#fbbf24'} />
-                <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                  {activeTournament.format} · {rounds.length} rounds
-                </span>
-              </div>
-            </>
-          ) : (
-            <div style={{ fontSize: 22, fontWeight: 800, color: 'var(--text-primary)', fontFamily: "'Syne', sans-serif" }}>
-              No active tournament
-            </div>
-          )}
-
-          <button onClick={() => setShowCasualPicker(true)} style={{
-            marginTop: 14, padding: '9px 16px', borderRadius: 12,
-            background: 'var(--bg-input)', border: '1px solid var(--border)',
-            color: 'var(--text-secondary)', fontFamily: "'DM Sans', sans-serif",
-            fontSize: 13, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6,
-          }}>
-            <Play size={13} /> Score a casual round
-          </button>
-        </div>
-      </div>
-
-      {/* Sub-tabs */}
-      <SubTabBar activeTab={activeTab} setActiveTab={setActiveTab} isAdmin={isAdmin} isMatchplay={isMatchplay} />
-
-      {/* Content */}
-      <div style={{ maxWidth: 520, margin: '0 auto', padding: '20px 20px 0' }}>
-        {/* Draft resume banner */}
-        {savedDraft && !scoringRound && (
-          <div style={{
-            margin: '12px 0 16px', padding: '12px 16px', borderRadius: 14,
-            background: 'rgba(251,191,36,0.1)', border: '1px solid rgba(251,191,36,0.25)',
-            display: 'flex', alignItems: 'center', gap: 12,
-          }}>
-            <span style={{ fontSize: 20 }}>↩</span>
-            <div style={{ flex: 1 }}>
-              <div style={{ fontSize: 13, fontWeight: 700, color: '#fbbf24' }}>
-                {savedDraft.scoringFormat === 'matchplay' ? '⚔️ Match' : '📊 Round'} in progress
-              </div>
-              <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 1 }}>
-                {savedDraft.courseName || 'Unknown course'} · hole {(savedDraft.currentHole || 0) + 1}
-              </div>
-            </div>
-            <button onClick={handleResumeDraft} style={{
-              padding: '7px 14px', borderRadius: 9, background: '#fbbf24',
-              border: 'none', color: '#1a0a00', fontFamily: "'DM Sans', sans-serif",
-              fontSize: 12, fontWeight: 800, cursor: 'pointer', whiteSpace: 'nowrap',
-            }}>Resume</button>
-            <button onClick={() => { if (window.confirm('Cancel this match? Your progress will be lost.')) handleDiscardDraft(); }} style={{
-              padding: '7px 12px', borderRadius: 9, background: 'rgba(248,113,113,0.1)',
-              border: '1px solid rgba(248,113,113,0.3)', color: '#f87171',
-              fontFamily: "'DM Sans', sans-serif", fontSize: 12, fontWeight: 600,
-              cursor: 'pointer', whiteSpace: 'nowrap',
-            }}>Cancel</button>
-          </div>
-        )}
-
-        {activeTab === 'rounds' && (
-          <>
-            {loading ? (
-              <div style={{ textAlign: 'center', padding: '40px 0', color: 'var(--text-muted)' }}>Loading rounds...</div>
-            ) : !activeTournament ? (
-              <EmptyState icon="🏆" title="No tournament found" subtitle={isAdmin ? "Create a tournament in the Admin panel" : "Check back soon for the next season"} />
-            ) : rounds.length === 0 ? (
-              <EmptyState icon="📅" title="No rounds scheduled" subtitle={isAdmin ? "Add rounds in the Admin panel" : "Rounds will appear here when scheduled"} />
-            ) : (
-              <>
-                {(() => {
-                  const visibleRounds = isAdmin ? rounds : rounds.filter(r => r.status === 'upcoming' || r.status === 'active' || r.status === 'complete');
-                  const scheduledCount = isAdmin ? 0 : rounds.filter(r => r.status === 'upcoming').length;
-                  return (<>
-                    {visibleRounds.map((round) => {
-                      const course = courses.find(c => c.id === round.course_id);
-                      const myScore = roundScores.find(s => s.round_id === round.id && s.player_id === currentUser.id);
-                      const myMatch = isMatchplay
-                        ? matches.find(m => m.round_id === round.id && (m.player1_id === currentUser.id || m.player2_id === currentUser.id))
-                        : null;
-                      const opponentId = myMatch
-                        ? (myMatch.player1_id === currentUser.id ? myMatch.player2_id : myMatch.player1_id)
-                        : null;
-                      const opponent = opponentId ? (players || []).find(p => p.id === opponentId) : null;
-                      const poolName = myMatch?.pool_id ? pools.find(p => p.id === myMatch.pool_id)?.name : null;
-
-                      return (
-                        <div key={round.id}>
-                          <RoundCard
-                            round={round}
-                            index={rounds.indexOf(round)}
-                            course={course}
-                            myScore={myScore}
-                            isAdmin={isAdmin}
-                            isMatchplay={isMatchplay}
-                            myMatch={myMatch}
-                            opponent={opponent}
-                            poolName={poolName}
-                            onStart={handleStartRound}
-                            onStatusChange={handleRoundStatusChange}
-                          />
-                          {round.status === 'complete' && (
-                            <button
-                              onClick={() => setViewingRound(round)}
-                              style={{
-                                width: '100%', marginTop: -4, marginBottom: 14,
-                               padding: '8px', borderRadius: '0 0 12px 12px',
-                                background: 'var(--bg-input)', border: '1px solid var(--border)',
-                                borderTop: 'none', color: 'var(--text-muted)',
-                                fontFamily: "'DM Sans', sans-serif", fontSize: 12,
-                                cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4,
-                              }}
-                            >
-                              View results <ChevronRight size={12} />
-                            </button>
-                          )}
-                        </div>
-                      );
-                    })}
-                    {scheduledCount > 0 && (
-                      <div style={{
-                        display: 'flex', alignItems: 'center', gap: 12, padding: '14px 16px',
-                        background: 'var(--bg-input)', border: '1px dashed var(--border-card)',
-                        borderRadius: 14, marginBottom: 10,
-                      }}>
-                        <div style={{ fontSize: 24 }}>📅</div>
-                        <div>
-                          <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-secondary)' }}>
-                            {scheduledCount} upcoming round{scheduledCount !== 1 ? 's' : ''} scheduled
-                          </div>
-                          <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
-                            Details will be revealed when the admin opens each round
-                          </div>
-                        </div>
-                      </div>
-                    )}
-                    {visibleRounds.length === 0 && scheduledCount === 0 && (
-                      <EmptyState icon="📅" title="No rounds yet" subtitle="Rounds will appear here when scheduled" />
-                    )}
-                  </>);
-                })()}
-              </>
-            )}
-          </>
-        )}
-
-        {activeTab === 'live' && (
-          <>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-              <SectionLabel>Live Scores</SectionLabel>
-              <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>Auto-refreshes · tap 🔋 to pause</span>
-            </div>
-            <LiveLeaderboard
-              rounds={rounds}
-              courses={courses}
-              players={players || []}
-              currentUser={currentUser}
-            />
-          </>
-        )}
-
-        {activeTab === 'leaderboard' && (
-          <>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-              <SectionLabel>{isMatchplay ? 'Pool Standings' : 'Season Standings'}</SectionLabel>
-              {activeTournament && !isMatchplay && (
-                <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                  Best {countRounds} of {rounds.length} rounds
-                </span>
-              )}
-            </div>
-            {isMatchplay
-              ? <PoolStandingsTable poolStandings={poolStandings} />
-              : <LeaderboardTable entries={leaderboard} countRounds={countRounds} totalRounds={rounds.length} />
-            }
-          </>
-        )}
-      </div>
-
-      <GlobalStyles />
-    </div>
-  );
-};
-
-// ─── SUB-TAB BAR ─────────────────────────────────────────────────────────────
-const SubTabBar = ({ activeTab, setActiveTab, isAdmin, isMatchplay }) => (
-  <div style={{
-    display: 'flex', borderBottom: '1px solid var(--border)',
-    background: 'var(--bg-nav)', maxWidth: 520, margin: '0 auto', overflowX: 'auto',
-  }}>
-    {[
-      { id: 'rounds', label: 'Rounds', icon: <Calendar size={14} /> },
-      { id: 'live', label: '🔴 Live', icon: null },
-      { id: 'leaderboard', label: isMatchplay ? 'Pools' : 'Leaderboard', icon: <Trophy size={14} /> },
-      ...(isAdmin ? [{ id: 'admin', label: 'Admin', icon: <Settings size={14} /> }] : []),
-    ].map(tab => (
-      <button key={tab.id} onClick={() => setActiveTab(tab.id)} style={{
-        flex: 1, padding: '13px 8px', background: 'none', border: 'none',
-        borderBottom: activeTab === tab.id ? `2px solid ${BRAND.light}` : '2px solid transparent',
-        color: activeTab === tab.id ? BRAND.light : 'var(--text-muted)',
-        fontFamily: "'Syne', sans-serif", fontSize: 12, fontWeight: 700,
-        cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5,
-        whiteSpace: 'nowrap',
-      }}>
-        {tab.icon && tab.icon} {tab.label}
-      </button>
-    ))}
-  </div>
+// ─── GLOBAL STYLES ────────────────────────────────────────────────────────────
+const GlobalStyles = () => (
+  <style>{`
+    @import url('https://fonts.googleapis.com/css2?family=Syne:wght@700;800&family=DM+Sans:wght@400;500;600;700&display=swap');
+    * { box-sizing: border-box; }
+    button:active { transform: scale(0.97); }
+  `}</style>
 );
 
 const pageStyle = {
@@ -1128,12 +128,923 @@ const pageStyle = {
   fontFamily: "'DM Sans', sans-serif", color: 'var(--text-primary)', paddingBottom: 90,
 };
 
-const GlobalStyles = () => (
-  <style>{`
-    @import url('https://googleapis.com');
-    * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'DM Sans', sans-serif; } body { background: var(--bg-base); color: var(--text-primary); }
-    button { font-family: 'DM Sans', sans-serif; }
-    button:active { transform: scale(0.97); }
-    ::-webkit-scrollbar { display: none; }
-  `}</style>
-);
+// ─── STROKE INPUT ROW ─────────────────────────────────────────────────────────
+const StrokeRow = ({ player, score, par, onChange, holeResult, isP1, opponent }) => {
+  const adj = score != null ? applyHandicap(score, player) : null;
+  const won = holeResult === (isP1 ? 1 : 2);
+  const halved = holeResult === 3;
+  const lost = score != null && !won && !halved && holeResult !== 0;
+
+  return (
+    <div style={{
+      display: 'flex', alignItems: 'center', gap: 12, padding: '14px 16px',
+      background: won ? 'rgba(74,222,128,0.08)' : halved ? 'rgba(251,191,36,0.06)' : lost ? 'rgba(248,113,113,0.06)' : 'var(--text-muted)',
+      border: `1px solid ${won ? 'rgba(74,222,128,0.2)' : halved ? 'rgba(251,191,36,0.15)' : lost ? 'rgba(248,113,113,0.15)' : 'var(--text-muted)'}`,
+      borderRadius: 16, marginBottom: 10,
+    }}>
+      {/* Name + result badge */}
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: 6 }}>
+          {formatName(player.name).split(' ')[0]}
+          {isJunior(player) && <span style={{ fontSize: 10, color: '#60a5fa', background: 'rgba(96,165,250,0.12)', padding: '1px 5px', borderRadius: 4 }}>J</span>}
+          {won && <span style={{ fontSize: 11, color: '#4ade80' }}>▲ hole won</span>}
+          {halved && <span style={{ fontSize: 11, color: '#fbbf24' }}>= halved</span>}
+          {lost && <span style={{ fontSize: 11, color: '#f87171' }}>▼ hole lost</span>}
+        </div>
+        {isJunior(player) && score != null && (
+          <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>
+            plays as {adj} (−1 handicap)
+          </div>
+        )}
+      </div>
+
+      {/* − score + */}
+      <button onClick={() => onChange(Math.max(1, (score ?? par) - 1))} style={{
+        width: 38, height: 38, borderRadius: 10, border: 'none', cursor: 'pointer',
+        background: 'var(--bg-input)', color: 'var(--text-primary)', fontSize: 18, display: 'flex', alignItems: 'center', justifyContent: 'center',
+      }}>−</button>
+
+      <div style={{
+        width: 52, textAlign: 'center', fontFamily: "'Syne', sans-serif",
+        fontSize: 32, fontWeight: 800, color: scoreColor(score, par), lineHeight: 1,
+      }}>
+        {score ?? par}
+      </div>
+
+      <button onClick={() => onChange((score ?? par) + 1)} style={{
+        width: 38, height: 38, borderRadius: 10, border: 'none', cursor: 'pointer',
+        background: 'var(--bg-input)', color: 'var(--text-primary)', fontSize: 18, display: 'flex', alignItems: 'center', justifyContent: 'center',
+      }}>+</button>
+    </div>
+  );
+};
+
+// ─── SCORECARD (horizontal hole-by-hole) ─────────────────────────────────────
+const Scorecard = ({ p1, p2, p1Scores, p2Scores, pars, status, currentHole, onHoleClick, startingHole, playoffPar = 3 }) => {
+  // Extend pars to cover any playoff holes
+  const allPars = [...pars];
+  while (allPars.length < Math.max(p1Scores.length, p2Scores.length)) allPars.push(playoffPar);
+  const totalHoles = pars.length;
+
+  const ScorecardHalf = ({ from, to, label, isPlayoff }) => (
+    <div style={{ marginBottom: 10 }}>
+      {label && <div style={{ fontSize: 9, fontWeight: 700, color: isPlayoff ? 'rgba(251,191,36,0.5)' : 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: 1.5, marginBottom: 4, paddingLeft: 48 }}>{label}</div>}
+      <div style={{ display: 'flex', gap: 2 }}>
+        {/* Name column */}
+        <div style={{ width: 46, flexShrink: 0 }}>
+          <div style={{ height: 20, display: 'flex', alignItems: 'center', justifyContent: 'flex-end', paddingRight: 4 }}>
+            <span style={{ fontSize: 9, color: 'var(--text-muted)' }}>Hole</span>
+          </div>
+          <div style={{ height: 24, display: 'flex', alignItems: 'center', justifyContent: 'flex-end', paddingRight: 4 }}>
+            <span style={{ fontSize: 9, color: 'var(--text-muted)' }}>Par</span>
+          </div>
+          <div style={{ height: 26, display: 'flex', alignItems: 'center', justifyContent: 'flex-end', paddingRight: 4 }}>
+            <span style={{ fontSize: 10, fontWeight: 700, color: 'var(--text-secondary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 44 }}>
+              {formatName(p1.name).split(' ')[0]}
+            </span>
+          </div>
+          <div style={{ height: 26, display: 'flex', alignItems: 'center', justifyContent: 'flex-end', paddingRight: 4 }}>
+            <span style={{ fontSize: 10, fontWeight: 700, color: 'var(--text-secondary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 44 }}>
+              {formatName(p2.name).split(' ')[0]}
+            </span>
+          </div>
+        </div>
+
+        {/* Hole columns */}
+        {Array.from({ length: to - from }, (_, idx) => {
+          const i = from + idx;
+          const par = allPars[i] ?? 3;
+          const holeNum = isPlayoff ? `P${i - totalHoles + 1}` : i + startingHole;
+          const r = status.results[i] ?? 0;
+          const s1 = p1Scores[i];
+          const s2 = p2Scores[i];
+          const isCurrent = i === currentHole;
+          return (
+            <button key={i} onClick={() => onHoleClick(i)} style={{
+              flex: 1, minWidth: 0, background: 'none', border: 'none', cursor: 'pointer', padding: 0,
+            }}>
+              {/* Hole number */}
+              <div style={{ height: 20, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <span style={{
+                  fontSize: 10, fontWeight: 800, width: 18, height: 18, borderRadius: 4, display: 'flex', alignItems: 'center', justifyContent: 'center',
+                  background: isCurrent ? BRAND.light : 'transparent',
+                  color: isCurrent ? '#ffffff' : 'var(--text-muted)',
+                }}>{holeNum}</span>
+              </div>
+              {/* Par */}
+              <div style={{ height: 24, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>{par}</span>
+              </div>
+              {/* P1 score */}
+              <div style={{ height: 26, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <span style={{
+                  fontSize: 13, fontWeight: 800,
+                  color: s1 != null ? scoreColor(s1, par) : 'var(--text-muted)',
+                  background: r === 1 ? 'rgba(74,222,128,0.15)' : 'transparent',
+                  borderRadius: 4, width: 22, height: 22, display: 'flex', alignItems: 'center', justifyContent: 'center',
+                  outline: r === 1 ? '1px solid rgba(74,222,128,0.3)' : 'none',
+                }}>
+                  {s1 ?? '·'}
+                </span>
+              </div>
+              {/* P2 score */}
+              <div style={{ height: 26, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <span style={{
+                  fontSize: 13, fontWeight: 800,
+                  color: s2 != null ? scoreColor(s2, par) : 'var(--text-muted)',
+                  background: r === 2 ? 'rgba(74,222,128,0.15)' : 'transparent',
+                  borderRadius: 4, width: 22, height: 22, display: 'flex', alignItems: 'center', justifyContent: 'center',
+                  outline: r === 2 ? '1px solid rgba(74,222,128,0.3)' : 'none',
+                }}>
+                  {s2 ?? '·'}
+                </span>
+              </div>
+            </button>
+          );
+        })}
+
+        {/* Totals */}
+        <div style={{ width: 28, flexShrink: 0, borderLeft: '1px solid var(--border)', paddingLeft: 3 }}>
+          <div style={{ height: 20 }} />
+          <div style={{ height: 24, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <span style={{ fontSize: 9, color: 'var(--text-muted)' }}>{pars.slice(from, to).reduce((a, b) => a + b, 0)}</span>
+          </div>
+          {[p1Scores, p2Scores].map((sc, pi) => {
+            const total = sc.slice(from, to).filter(s => s != null).reduce((a, b) => a + b, 0);
+            const parTotal = pars.slice(from, to).reduce((a, b) => a + b, 0);
+            const diff = total - parTotal;
+            return (
+              <div key={pi} style={{ height: 26, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <span style={{ fontSize: 11, fontWeight: 800, color: total ? vsParColor(diff) : 'var(--text-muted)' }}>
+                  {total || '·'}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+
+  return (
+    <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 14, padding: '12px 10px', overflowX: 'auto' }}>
+      {(() => {
+        const hc = pars.length;
+        return (<>
+          <ScorecardHalf from={0} to={Math.min(9, hc)} label={hc > 9 ? 'Front 9' : ''} />
+          {hc > 9 && <ScorecardHalf from={9} to={hc} label="Back 9" />}
+          {p1Scores.length > hc && (
+            <ScorecardHalf from={hc} to={p1Scores.length} label="Playoff" isPlayoff />
+          )}
+        </>);
+      })()}
+    </div>
+  );
+};
+
+// ─── ADD PLAYER MODAL ─────────────────────────────────────────────────────────
+const AddPlayerModal = ({ allPlayers, currentPlayers, onAdd, onClose }) => {
+  const [search, setSearch] = useState('');
+  const available = allPlayers.filter(p =>
+    !currentPlayers.find(cp => cp.id === p.id) &&
+    (!search || p.name.toLowerCase().includes(search.toLowerCase()))
+  );
+  return (
+    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.7)', zIndex: 100, display: 'flex', alignItems: 'flex-end' }}>
+      <div style={{ width: '100%', maxWidth: 520, margin: '0 auto', background: 'var(--bg-nav)', borderRadius: '20px 20px 0 0', padding: '20px', maxHeight: '70vh', display: 'flex', flexDirection: 'column' }}>
+        <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--text-primary)', marginBottom: 14 }}>Add Opponent</div>
+        <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search..." autoFocus
+          style={{ padding: '10px 12px', borderRadius: 10, background: 'var(--bg-input)', border: '1px solid var(--border-card)', color: 'var(--text-primary)', fontFamily: "'DM Sans', sans-serif", fontSize: 14, marginBottom: 12, outline: 'none' }} />
+        <div style={{ overflowY: 'auto', flex: 1 }}>
+          {available.map(p => (
+            <button key={p.id} onClick={() => { onAdd(p); onClose(); }} style={{
+              width: '100%', display: 'flex', alignItems: 'center', gap: 12, padding: '12px',
+              background: 'var(--bg-card)', border: '1px solid var(--border)',
+              borderRadius: 10, marginBottom: 6, cursor: 'pointer', fontFamily: "'DM Sans', sans-serif", textAlign: 'left',
+            }}>
+              <div style={{ width: 36, height: 36, borderRadius: '50%', background: BRAND.primary + '40', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 13, fontWeight: 700, color: BRAND.light }}>
+                {p.name[0].toUpperCase()}
+              </div>
+              <div>
+                <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--text-primary)' }}>
+                  {formatName(p.name)}
+                  {isJunior(p) && <span style={{ marginLeft: 6, fontSize: 10, color: '#60a5fa', background: 'rgba(96,165,250,0.12)', padding: '1px 5px', borderRadius: 4 }}>Junior</span>}
+                </div>
+                {(p.bagTag ?? p.bag_tag) && <div style={{ fontSize: 11, color: '#fbbf24' }}>🏷️ #{p.bagTag ?? p.bag_tag}</div>}
+              </div>
+            </button>
+          ))}
+          {available.length === 0 && <div style={{ fontSize: 13, color: 'var(--text-muted)', textAlign: 'center', padding: '20px 0' }}>No players available</div>}
+        </div>
+        <button onClick={onClose} style={{ marginTop: 12, padding: '12px', borderRadius: 12, background: 'var(--bg-input)', border: '1px solid var(--border-card)', color: 'var(--text-secondary)', fontFamily: "'DM Sans', sans-serif", fontSize: 14, cursor: 'pointer' }}>Cancel</button>
+      </div>
+    </div>
+  );
+};
+
+// ─── BAG TAG SCREEN ───────────────────────────────────────────────────────────
+const MPBagTagScreen = ({ p1, p2, winnerPlayer, onComplete, updateUser, currentUser, roundId, courseId }) => {
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  const scoredPlayers = [
+    { ...p1, vs_par: winnerPlayer?.id === p1.id ? -1 : 1, total_strokes: 0 },
+    { ...p2, vs_par: winnerPlayer?.id === p2.id ? -1 : 1, total_strokes: 0 },
+  ];
+
+  const result = resolveBagTagChallenge(scoredPlayers);
+  if (!result) { onComplete?.(); return null; }
+
+  const { swaps } = result;
+  const hasSwap = swaps.some(s => s.tagBefore !== s.tagAfter);
+
+  const handleConfirm = async () => {
+    setSaving(true);
+    try {
+      await persistBagTagChallenge({ roundId, courseId, swaps, winner: result.winner, scoredPlayers, createdBy: currentUser.id, currentUser });
+      if (updateUser) {
+        const { data: fresh } = await supabase.from('players').select('*').eq('player_id', currentUser.id).single();
+        if (fresh) updateUser({ ...currentUser, bagTag: fresh.bag_tag });
+      }
+      onComplete?.();
+    } catch (err) { setError(err.message); setSaving(false); }
+  };
+
+  return (
+    <div style={{ minHeight: '100vh', background: 'var(--bg-page)', color: 'var(--text-primary)', paddingBottom: 40 }}>
+      <div style={{ background: 'linear-gradient(135deg, #92400e, #d97706)', padding: '52px 20px 24px', textAlign: 'center' }}>
+        <div style={{ fontSize: 48, marginBottom: 8 }}>🏷️</div>
+        <div style={{ fontFamily: "'Syne', sans-serif", fontSize: 24, fontWeight: 800 }}>Bag Tag Challenge!</div>
+        <div style={{ fontSize: 14, color: 'var(--text-secondary)', marginTop: 4 }}>Both players hold bag tags</div>
+      </div>
+      <div style={{ maxWidth: 520, margin: '0 auto', padding: '24px 20px' }}>
+        <div style={{ fontSize: 10, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: 1.5, marginBottom: 10 }}>Tag Changes</div>
+        {swaps.map(s => {
+          const isSwap = s.tagBefore !== s.tagAfter;
+          return (
+            <div key={s.player.id} style={{
+              display: 'flex', alignItems: 'center', gap: 10,
+              padding: '10px 14px', marginBottom: 8, borderRadius: 14,
+              background: isSwap ? 'rgba(251,191,36,0.06)' : 'var(--bg-card)',
+              border: `1px solid ${isSwap ? 'rgba(251,191,36,0.2)' : 'var(--border-card)'}`,
+            }}>
+              <div style={{ flex: 1, fontSize: 14, fontWeight: 600, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {formatName(s.player.name)}
+              </div>
+              <div style={{
+                minWidth: 40, height: 36, borderRadius: 9, display: 'flex', alignItems: 'center', justifyContent: 'center',
+                background: isSwap ? 'rgba(248,113,113,0.15)' : 'var(--bg-input)',
+                border: `1px solid ${isSwap ? 'rgba(248,113,113,0.35)' : 'var(--border)'}`,
+              }}>
+                <span style={{ fontSize: 14, fontWeight: 800, color: isSwap ? '#f87171' : 'var(--text-muted)', fontFamily: "'Syne', sans-serif" }}>
+                  #{s.tagBefore}
+                </span>
+              </div>
+              <div style={{ width: 28, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                {isSwap
+                  ? <span style={{ fontSize: 18, color: '#fbbf24' }}>➜</span>
+                  : <span style={{ display: 'block', width: 16, height: 2, borderRadius: 2, background: 'var(--text-muted)' }} />
+                }
+              </div>
+              <div style={{
+                minWidth: 40, height: 36, borderRadius: 9, display: 'flex', alignItems: 'center', justifyContent: 'center',
+                background: isSwap ? 'rgba(74,222,128,0.15)' : 'var(--bg-input)',
+                border: `1px solid ${isSwap ? 'rgba(74,222,128,0.35)' : 'var(--border)'}`,
+              }}>
+                <span style={{ fontSize: 14, fontWeight: 800, color: isSwap ? '#4ade80' : 'var(--text-muted)', fontFamily: "'Syne', sans-serif" }}>
+                  #{s.tagAfter}
+                </span>
+              </div>
+            </div>
+          );
+        })}
+        {error && <div style={{ background: 'rgba(248,113,113,0.1)', border: '1px solid rgba(248,113,113,0.3)', borderRadius: 10, padding: '10px 14px', fontSize: 13, color: '#f87171', marginBottom: 12 }}>⚠️ {error}</div>}
+        <button onClick={handleConfirm} disabled={saving} style={{ width: '100%', padding: '16px', borderRadius: 14, marginBottom: 10, background: 'linear-gradient(135deg, #92400e, #d97706)', border: '1px solid rgba(251,191,36,0.3)', color: '#ffffff', fontFamily: "'Syne', sans-serif", fontSize: 15, fontWeight: 700, cursor: 'pointer', opacity: saving ? 0.6 : 1 }}>
+          🏷️ {saving ? 'Saving...' : hasSwap ? 'Confirm Tag Swap' : 'Confirm — No Swap'}
+        </button>
+        <button onClick={onComplete} style={{ width: '100%', padding: '12px', borderRadius: 12, background: 'transparent', border: '1px solid var(--border-card)', color: 'var(--text-muted)', fontFamily: "'DM Sans', sans-serif", fontSize: 13, cursor: 'pointer' }}>Skip</button>
+      </div>
+    </div>
+  );
+};
+
+// ─── MATCH SUMMARY ────────────────────────────────────────────────────────────
+const MatchSummary = ({ p1, p2, p1Scores, p2Scores, pars, status, clinchedResult, onConfirm, onBack, submitting, submitError, startingHole, onAddPlayoffHole, onSetPlayoffPar, playoffPar }) => {
+  const effectiveWinner = clinchedResult ? clinchedResult.winner : status.winner;
+  const effectiveSummary = clinchedResult ? clinchedResult.summary : matchLabel(status);
+  const diff = status.p1Holes - status.p2Holes;
+
+  return (
+    <div style={{ maxWidth: 520, margin: '0 auto', padding: '20px' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 24 }}>
+        <button onClick={onBack} style={{ background: 'none', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer' }}><ChevronLeft size={22} /></button>
+        <div style={{ fontFamily: "'Syne', sans-serif", fontSize: 20, fontWeight: 800, color: 'var(--text-primary)' }}>Match Summary</div>
+      </div>
+
+      {/* Result banner */}
+      <div style={{ textAlign: 'center', padding: '24px', background: 'rgba(74,222,128,0.08)', border: '1px solid rgba(74,222,128,0.2)', borderRadius: 18, marginBottom: 24 }}>
+        {status.allSquareFinished ? (
+          <><div style={{ fontSize: 36, marginBottom: 8 }}>🤝</div>
+          <div style={{ fontFamily: "'Syne', sans-serif", fontSize: 28, fontWeight: 800, color: 'var(--text-primary)' }}>All Square</div></>
+        ) : effectiveWinner ? (
+          <><div style={{ fontSize: 36, marginBottom: 8 }}>🏆</div>
+          <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginBottom: 4, textTransform: 'uppercase', letterSpacing: 1 }}>Winner</div>
+          <div style={{ fontFamily: "'Syne', sans-serif", fontSize: 26, fontWeight: 800, color: '#fbbf24' }}>
+            {formatName(effectiveWinner === 1 ? p1.name : p2.name)}
+          </div>
+          <div style={{ fontSize: 20, fontWeight: 700, color: BRAND.light, marginTop: 6 }}>{effectiveSummary}</div>
+          <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 8 }}>
+            Holes won: {formatName(p1.name).split(' ')[0]} {status.p1Holes} – {status.p2Holes} {formatName(p2.name).split(' ')[0]}
+            {' · '}Diff: {diff > 0 ? `+${diff}` : diff}
+          </div></>
+        ) : (
+          <><div style={{ fontSize: 36, marginBottom: 8 }}>⏳</div>
+          <div style={{ fontFamily: "'Syne', sans-serif", fontSize: 20, fontWeight: 800, color: 'var(--text-secondary)' }}>Match in progress</div></>
+        )}
+      </div>
+
+      {/* Scorecard */}
+      <div style={{ marginBottom: 24 }}>
+        <Scorecard p1={p1} p2={p2} p1Scores={p1Scores} p2Scores={p2Scores} pars={pars}
+          status={status} currentHole={-1} onHoleClick={() => {}} startingHole={startingHole} playoffPar={playoffPar} />
+      </div>
+
+      {submitError && (
+        <div style={{ background: 'rgba(248,113,113,0.1)', border: '1px solid rgba(248,113,113,0.3)', borderRadius: 12, padding: '12px 16px', marginBottom: 14, fontSize: 13, color: '#f87171' }}>
+          ⚠️ {submitError}
+        </div>
+      )}
+
+      {(status.allSquareFinished || status.playoffHalved) ? (
+        <div>
+          <div style={{ background: 'rgba(251,191,36,0.08)', border: '1px solid rgba(251,191,36,0.2)', borderRadius: 14, padding: '16px', marginBottom: 12, textAlign: 'center' }}>
+            <div style={{ fontSize: 22, marginBottom: 6 }}>🤝</div>
+            <div style={{ fontSize: 14, fontWeight: 700, color: '#fbbf24', marginBottom: 4 }}>
+              {status.playoffHalved ? `Playoff hole ${status.playoffCount} halved` : 'All Square after 18'}
+            </div>
+            <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+              A winner must be found — add a sudden death playoff hole
+            </div>
+          </div>
+          {onAddPlayoffHole && (
+            <div style={{ marginBottom: 10 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
+                <div style={{ flex: 1, fontSize: 12, color: 'var(--text-secondary)' }}>Playoff hole par:</div>
+                {[3, 4, 5].map(p => (
+                  <button key={p} onClick={() => onSetPlayoffPar(p)} style={{
+                    width: 36, height: 36, borderRadius: 8, border: 'none', cursor: 'pointer',
+                    background: playoffPar === p ? BRAND.primary : 'var(--text-muted)',
+                    color: playoffPar === p ? 'white' : 'var(--text-secondary)',
+                    fontFamily: "'Syne', sans-serif", fontSize: 14, fontWeight: 700,
+                  }}>
+                    {p}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          <button onClick={onAddPlayoffHole} style={{
+            width: '100%', padding: '16px', borderRadius: 14,
+            background: 'linear-gradient(135deg, #92400e, #d97706)',
+            border: '1px solid rgba(251,191,36,0.3)', color: 'var(--text-primary)',
+            fontFamily: "'Syne', sans-serif", fontSize: 15, fontWeight: 700,
+            cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
+          }}>
+            ⚡ Play Playoff Hole {(status.playoffCount || 0) + 1}
+          </button>
+        </div>
+      ) : (
+        <button onClick={onConfirm} disabled={submitting} style={{
+          width: '100%', padding: '16px', borderRadius: 14,
+          background: `linear-gradient(135deg, ${BRAND.primary}, ${BRAND.accent})`,
+          border: '1px solid rgba(74,222,128,0.3)', color: '#ffffff',
+          fontFamily: "'Syne', sans-serif", fontSize: 15, fontWeight: 700,
+          cursor: submitting ? 'not-allowed' : 'pointer', opacity: submitting ? 0.6 : 1,
+          display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
+        }}>
+          <Check size={18} /> {submitting ? 'Saving...' : 'Submit Result'}
+        </button>
+      )}
+    </div>
+  );
+};
+
+// ─── MAIN ─────────────────────────────────────────────────────────────────────
+export const MatchPlayScorer = ({ round, course, allPlayers, currentUser, scheduledMatch, onComplete, onBack, updateUser }) => {
+  const pars = parsToArray(
+    typeof course.pars === 'string' ? JSON.parse(course.pars) : course.pars,
+    round.starting_hole, round.total_holes
+  );
+  const totalHoles = pars.length;
+
+  const existingDraft = loadMPDraft(round.id, currentUser.id);
+
+  // Resolve pre-assigned opponent from scheduledMatch if present
+  const scheduledOpponent = React.useMemo(() => {
+    if (!scheduledMatch || !allPlayers) return null;
+    const oppId = scheduledMatch.player1_id === currentUser.id
+      ? scheduledMatch.player2_id
+      : scheduledMatch.player1_id;
+    return allPlayers.find(p => p.id === oppId) || null;
+  }, [scheduledMatch, allPlayers, currentUser.id]);
+
+  const [p1]    = useState(currentUser);
+  const [p2, setP2]   = useState(() => existingDraft?.p2 || scheduledOpponent || null);
+  // scores keyed by player id, arrays of strokes (defaults to par)
+  const [p1Scores, setP1Scores] = useState(() => existingDraft?.p1Scores || pars.map(p => p));
+  const [p2Scores, setP2Scores] = useState(() => existingDraft?.p2Scores || pars.map(p => p));
+  const [currentHole, setCurrentHole] = useState(() => existingDraft?.currentHole ?? 0);
+  const [visitedHoles, setVisitedHoles] = useState(() => existingDraft?.visitedHoles ? new Set(existingDraft.visitedHoles) : new Set([0]));
+  const [clinchedResult, setClinchedResult] = useState(() => existingDraft?.clinchedResult || null);
+  const [continuePlayingRemaining, setContinuePlayingRemaining] = useState(() => existingDraft?.continuePlayingRemaining ?? false);
+  const [view, setView]   = useState(() => (existingDraft?.p2 || scheduledOpponent) ? 'scoring' : 'setup');
+  const [playoffPar, setPlayoffPar] = useState(() => existingDraft?.playoffPar ?? 3);
+  const [showAddPlayer, setShowAddPlayer] = useState(false);
+  const [submitting, setSubmitting]   = useState(false);
+  const [submitError, setSubmitError] = useState('');
+  const [savedRoundId, setSavedRoundId] = useState(null);
+  const [winnerPlayer, setWinnerPlayer] = useState(null);
+  const [resumedFromDraft] = useState(!!existingDraft);
+
+  // When a p2 is added for the first time, seed their scores to par
+  const addOpponent = (player) => {
+    setP2(player);
+    setP2Scores(pars.map(p => p));
+  };
+
+  // Auto-save draft on every change
+  React.useEffect(() => {
+    if (view === 'setup' || view === 'summary' || view === 'bagtag') return;
+    saveMPDraft(round.id, currentUser.id, {
+      roundId: round.id, userId: currentUser.id,
+      courseId: round.course_id, courseName: course.name,
+      scoringFormat: 'matchplay',
+      startingHole: round.starting_hole || 1,
+      totalHoles: round.total_holes || 18,
+      p1, p2, p1Scores, p2Scores, currentHole,
+      visitedHoles: [...visitedHoles], playoffPar,
+      clinchedResult, continuePlayingRemaining,
+    });
+  }, [p1Scores, p2Scores, currentHole, p2, view, clinchedResult, continuePlayingRemaining]); // eslint-disable-line
+
+  const setScore = (isP1, holeIdx, val) => {
+    haptic('light');
+    const setter = isP1 ? setP1Scores : setP2Scores;
+    setter(prev => { const next = [...prev]; next[holeIdx] = Math.max(1, val); return next; });
+  };
+
+  // Compute status live
+  const status = p2
+    ? calcMatchStatus(p1Scores, p2Scores, p1, p2, totalHoles, visitedHoles)
+    : { p1Holes: 0, p2Holes: 0, holesPlayed: 0, holesRemaining: totalHoles, holesUp: 0, leader: null, results: Array(totalHoles).fill(0), finished: false, earlyFinish: false, allSquareFinished: false, dormie: false, winner: null };
+
+  const effectiveWinner = clinchedResult ? clinchedResult.winner : status.winner;
+  const effectiveSummary = clinchedResult ? clinchedResult.summary : matchLabel(status);
+
+  const captureClinchIfNeeded = (computedStatus, holeIndex) => {
+    if (!clinchedResult && computedStatus.earlyFinish && computedStatus.winner) {
+      setClinchedResult({
+        winner: computedStatus.winner,
+        summary: matchLabel(computedStatus),
+        clinchedAtHole: holeIndex + 1,
+      });
+    }
+  };
+
+  const markVisitedAndAdvance = () => {
+    haptic('medium');
+    const newVisited = new Set([...visitedHoles, currentHole]);
+    setVisitedHoles(newVisited);
+    const updatedStatus = calcMatchStatus(p1Scores, p2Scores, p1, p2, totalHoles, newVisited);
+
+    if (!clinchedResult && updatedStatus.earlyFinish && updatedStatus.winner) {
+      setClinchedResult({
+        winner: updatedStatus.winner,
+        summary: matchLabel(updatedStatus),
+        clinchedAtHole: currentHole + 1,
+      });
+    }
+
+    const canKeepPlayingRemaining = (updatedStatus.earlyFinish || !!clinchedResult) && currentHole < totalHoles - 1;
+    if (updatedStatus.finished && !(continuePlayingRemaining && canKeepPlayingRemaining)) {
+      setView('summary');
+      return;
+    }
+
+    if (currentHole >= p1Scores.length - 1) {
+      setView('summary');
+      return;
+    }
+
+    const next = currentHole + 1;
+    setCurrentHole(next);
+    setVisitedHoles(new Set([...newVisited, next]));
+  };
+
+  const handleContinueRemainingHoles = () => {
+    haptic('medium');
+    const newVisited = new Set([...visitedHoles, currentHole]);
+    const updatedStatus = calcMatchStatus(p1Scores, p2Scores, p1, p2, totalHoles, newVisited);
+    if (!clinchedResult && updatedStatus.earlyFinish && updatedStatus.winner) {
+      setClinchedResult({
+        winner: updatedStatus.winner,
+        summary: matchLabel(updatedStatus),
+        clinchedAtHole: currentHole + 1,
+      });
+    }
+    setContinuePlayingRemaining(true);
+    const next = Math.min(totalHoles - 1, currentHole + 1);
+    setVisitedHoles(new Set([...newVisited, next]));
+    setCurrentHole(next);
+  };
+
+  const handleFinishClinchedNow = () => {
+    haptic('medium');
+    const newVisited = new Set([...visitedHoles, currentHole]);
+    const updatedStatus = calcMatchStatus(p1Scores, p2Scores, p1, p2, totalHoles, newVisited);
+    if (!clinchedResult && updatedStatus.earlyFinish && updatedStatus.winner) {
+      setClinchedResult({
+        winner: updatedStatus.winner,
+        summary: matchLabel(updatedStatus),
+        clinchedAtHole: currentHole + 1,
+      });
+    }
+    setVisitedHoles(newVisited);
+    setView('summary');
+  };
+
+  const handleNext = markVisitedAndAdvance;
+
+  const addPlayoffHole = () => {
+    haptic('medium');
+    // Extend score arrays with par as default
+    const nextIdx = Math.max(p1Scores.length, p2Scores.length, totalHoles);
+    setP1Scores(prev => { const n = [...prev]; while (n.length <= nextIdx) n.push(playoffPar); return n; });
+    setP2Scores(prev => { const n = [...prev]; while (n.length <= nextIdx) n.push(playoffPar); return n; });
+    setCurrentHole(nextIdx);
+    setVisitedHoles(prev => new Set([...prev, nextIdx]));
+  };
+
+  const handleBack = () => {
+    if (currentHole > 0) { haptic('light'); setCurrentHole(h => h - 1); }
+  };
+
+  const handleSubmit = async () => {
+    setSubmitting(true); setSubmitError('');
+    try {
+      let realRoundId = round.id;
+      const isCasual = typeof round.id === 'string' && round.id.startsWith('casual-');
+
+      if (isCasual) {
+        const { data: newRound, error: rErr } = await supabase.from('rounds').insert({
+          tournament_id: null, course_id: round.course_id,
+          scheduled_date: new Date().toISOString().split('T')[0],
+          total_holes: round.total_holes, starting_hole: round.starting_hole,
+          status: 'complete', scoring_format: 'matchplay',
+        }).select().single();
+        if (rErr) throw rErr;
+        realRoundId = newRound.id;
+      }
+
+      // Save each player's strokes + matchplay result metadata
+      const rows = [
+        { player: p1, scores: p1Scores, holeWins: status.p1Holes },
+        { player: p2, scores: p2Scores, holeWins: status.p2Holes },
+      ].map(({ player, scores }) => {
+        const won = (effectiveWinner === 1 && player.id === p1.id) || (effectiveWinner === 2 && player.id === p2.id);
+        const lost = effectiveWinner !== null && !won;
+        return {
+          round_id: realRoundId, player_id: player.id,
+          scores,           // raw strokes per hole
+          total_strokes: scores.reduce((a, b) => a + b, 0),
+          vs_par: won ? -1 : lost ? 1 : 0,  // -1 win, 0 draw, +1 loss
+          submitted_at: new Date().toISOString(),
+          submitted_by: currentUser.id,
+        };
+      });
+
+      const { error } = await supabase.from('round_scores').upsert(rows, { onConflict: 'round_id,player_id' });
+      if (error) throw error;
+
+      // Update the tournament match record so pool standings & finals seeding update
+      if (scheduledMatch?.id) {
+        const winnerId = effectiveWinner === 1 ? p1.id : effectiveWinner === 2 ? p2.id : null;
+        const isP1Row = scheduledMatch.player1_id === p1.id;
+
+        const { error: matchErr } = await supabase
+          .from('matches')
+          .update({
+            winner_id: winnerId,
+            is_halved: effectiveWinner === null,
+            status: 'complete',
+            result_summary: effectiveSummary,
+            p1_holes_won: isP1Row ? status.p1Holes : status.p2Holes,
+            p2_holes_won: isP1Row ? status.p2Holes : status.p1Holes,
+          })
+          .eq('id', scheduledMatch.id);
+
+        if (matchErr) throw matchErr;
+      }
+
+      clearMPDraft(round.id, currentUser.id);
+      setSavedRoundId(realRoundId);
+      haptic('success');
+
+      // Bag tag check
+      const winner = effectiveWinner === 1 ? p1 : effectiveWinner === 2 ? p2 : null;
+      setWinnerPlayer(winner);
+      const tagged = [p1, p2].filter(p => (p?.bagTag ?? p?.bag_tag) != null);
+      if (winner && tagged.length >= 2) { setView('bagtag'); return; }
+      onComplete?.();
+    } catch (err) {
+      setSubmitError(err.message || 'Failed to save. Please try again.');
+      setSubmitting(false);
+    }
+  };
+
+  // ── Views ──────────────────────────────────────────────────────────────────
+
+  if (view === 'bagtag') {
+    return <MPBagTagScreen p1={p1} p2={p2} winnerPlayer={winnerPlayer}
+      onComplete={onComplete} updateUser={updateUser} currentUser={currentUser}
+      roundId={savedRoundId} courseId={round.course_id} />;
+  }
+
+  if (view === 'summary') {
+    return (
+      <div style={pageStyle}>
+        <MatchSummary p1={p1} p2={p2 || { id: '?', name: 'Opponent' }}
+          p1Scores={p1Scores} p2Scores={p2Scores} pars={pars} status={status}
+          clinchedResult={clinchedResult}
+          onConfirm={handleSubmit} onBack={() => setView('scoring')}
+          submitting={submitting} submitError={submitError}
+          startingHole={round.starting_hole}
+          onAddPlayoffHole={() => { addPlayoffHole(); setView('scoring'); }}
+          onSetPlayoffPar={setPlayoffPar} playoffPar={playoffPar} />
+        <GlobalStyles />
+      </div>
+    );
+  }
+
+  if (view === 'setup') {
+    return (
+      <div style={pageStyle}>
+        <div style={{ padding: '52px 20px 20px', maxWidth: 520, margin: '0 auto' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 28 }}>
+            <button onClick={onBack} style={{ background: 'none', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer' }}><ChevronLeft size={22} /></button>
+            <div>
+              <div style={{ fontFamily: "'Syne', sans-serif", fontSize: 20, fontWeight: 800, color: 'var(--text-primary)' }}>Match Play</div>
+              <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{course.name} · {totalHoles} holes</div>
+            </div>
+          </div>
+
+          <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: 1, marginBottom: 14 }}>Players</div>
+
+          {/* P1 */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '14px 16px', background: 'rgba(74,222,128,0.06)', border: '1px solid rgba(74,222,128,0.15)', borderRadius: 14, marginBottom: 10 }}>
+            <div style={{ width: 40, height: 40, borderRadius: '50%', background: BRAND.primary + '40', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 15, fontWeight: 700, color: BRAND.light }}>
+              {p1.name[0].toUpperCase()}
+            </div>
+            <div style={{ flex: 1 }}>
+              <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--text-primary)' }}>{formatName(p1.name)} <span style={{ fontSize: 11, color: BRAND.light }}>you</span></div>
+              {isJunior(p1) && <div style={{ fontSize: 11, color: '#60a5fa' }}>Junior (-1 handicap)</div>}
+              {(p1.bagTag ?? p1.bag_tag) && <div style={{ fontSize: 11, color: '#fbbf24' }}>🏷️ #{p1.bagTag ?? p1.bag_tag}</div>}
+            </div>
+          </div>
+
+          {/* P2 */}
+          {p2 ? (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '14px 16px', background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 14, marginBottom: 10 }}>
+              <div style={{ width: 40, height: 40, borderRadius: '50%', background: 'var(--bg-input)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 15, fontWeight: 700, color: 'var(--text-secondary)' }}>
+                {p2.name[0].toUpperCase()}
+              </div>
+              <div style={{ flex: 1 }}>
+                <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--text-primary)' }}>{formatName(p2.name)}</div>
+                {isJunior(p2) && <div style={{ fontSize: 11, color: '#60a5fa' }}>Junior (-1 handicap)</div>}
+                {(p2.bagTag ?? p2.bag_tag) && <div style={{ fontSize: 11, color: '#fbbf24' }}>🏷️ #{p2.bagTag ?? p2.bag_tag}</div>}
+              </div>
+              <button onClick={() => setP2(null)} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}><X size={18} /></button>
+            </div>
+          ) : (
+            <button onClick={() => setShowAddPlayer(true)} style={{
+              width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10,
+              padding: '14px', background: 'var(--bg-card)', border: '2px dashed var(--border-card)',
+              borderRadius: 14, marginBottom: 10, cursor: 'pointer', fontFamily: "'DM Sans', sans-serif", color: 'var(--text-secondary)', fontSize: 14,
+            }}>
+              <UserPlus size={18} /> Add Opponent
+            </button>
+          )}
+
+          <button onClick={() => setView('scoring')} disabled={!p2} style={{
+            width: '100%', padding: '15px', borderRadius: 14, marginTop: 16,
+            background: p2 ? `linear-gradient(135deg, ${BRAND.primary}, ${BRAND.accent})` : 'var(--text-muted)',
+            border: p2 ? '1px solid rgba(74,222,128,0.3)' : '1px solid var(--border)',
+            color: 'var(--text-primary)', fontFamily: "'Syne', sans-serif", fontSize: 15, fontWeight: 700,
+            cursor: p2 ? 'pointer' : 'not-allowed',
+          }}>
+            Start Match →
+          </button>
+        </div>
+        {showAddPlayer && (
+          <AddPlayerModal
+            allPlayers={allPlayers.filter(p => p.status === 'Active' || p.status === 'Junior')}
+            currentPlayers={[p1]}
+            onAdd={addOpponent}
+            onClose={() => setShowAddPlayer(false)}
+          />
+        )}
+        <GlobalStyles />
+      </div>
+    );
+  }
+
+  // ── Scoring ────────────────────────────────────────────────────────────────
+  if (!p2) { setView('setup'); return null; }
+
+  const par = pars[currentHole];
+  const courseHoles = Object.keys(typeof course.pars === 'string' ? JSON.parse(course.pars) : (course.pars || {})).length || 9;
+  const is9HoleTwice = round.total_holes === 18 && courseHoles === 9;
+  const currentBasket = physicalBasket(currentHole, round.starting_hole || 1, courseHoles);
+  const holeNum = currentHole + 1;
+  const holeResult = status.results[currentHole];
+  const statusLabel = matchLabel(status);
+  const hasEarlyClinch = !!(clinchedResult || status.earlyFinish);
+  const remainingHolesAfterCurrent = Math.max(0, totalHoles - holeNum);
+
+  return (
+    <div style={pageStyle}>
+      {/* Header */}
+      <div style={{ background: `linear-gradient(160deg, ${BRAND.primary}cc, ${BRAND.accent}99)`, padding: '48px 20px 16px', borderBottom: '1px solid var(--border)' }}>
+        <div style={{ maxWidth: 520, margin: '0 auto' }}>
+          {resumedFromDraft && (
+            <div style={{ background: 'rgba(251,191,36,0.15)', border: '1px solid rgba(251,191,36,0.25)', borderRadius: 8, padding: '5px 12px', fontSize: 11, color: '#fbbf24', fontWeight: 600, marginBottom: 10 }}>
+              ↩ Resumed from saved draft
+            </div>
+          )}
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 14 }}>
+            <button onClick={() => setView('setup')} style={{ background: 'var(--bg-input)', border: 'none', borderRadius: 10, padding: '6px 10px', cursor: 'pointer', color: 'var(--text-primary)', display: 'flex', alignItems: 'center' }}>
+              <ChevronLeft size={16} />
+            </button>
+            <div style={{ flex: 1 }}>
+              <div style={{ fontSize: 11, color: 'var(--text-secondary)', fontWeight: 600, letterSpacing: 1, textTransform: 'uppercase' }}>
+                {course.name} · Match Play
+              </div>
+              <div style={{ fontSize: 18, fontWeight: 800, color: 'var(--text-primary)', fontFamily: "'Syne', sans-serif" }}>
+                {currentHole >= totalHoles
+                  ? <>Playoff {currentHole - totalHoles + 1} <span style={{ fontSize: 13, fontWeight: 400, color: '#fbbf24' }}>sudden death · Par {par}</span></>
+                  : <>Hole {holeNum}
+                    {is9HoleTwice && <span style={{ fontSize: 11, fontWeight: 700, color: '#ffffff', marginLeft: 6, background: `linear-gradient(135deg, ${BRAND.primary}, ${BRAND.accent})`, padding: '2px 10px', borderRadius: 10, border: `1px solid ${BRAND.light}40` }}>Basket {currentBasket}</span>}
+                    <span style={{ fontSize: 13, fontWeight: 400, color: 'var(--text-secondary)' }}> of {totalHoles} · Par {par}</span>
+                  </>
+                }
+              </div>
+            </div>
+            <button onClick={() => setView('summary')} style={{ background: 'var(--bg-input)', border: '1px solid var(--border)', borderRadius: 10, padding: '6px 14px', cursor: 'pointer', color: 'var(--text-secondary)', fontFamily: "'DM Sans', sans-serif", fontSize: 12 }}>
+              Summary
+            </button>
+          </div>
+
+          {/* Match status pill */}
+          <div style={{ display: 'inline-block', padding: '6px 16px', background: 'var(--bg-input)', borderRadius: 20 }}>
+            {status.leader === null
+              ? <span style={{ fontSize: 14, fontWeight: 700, color: '#fbbf24' }}>All Square</span>
+              : <span style={{ fontSize: 14, fontWeight: 800, color: BRAND.light }}>
+                  {formatName(status.leader === 1 ? p1.name : p2.name).split(' ')[0]}{' '}
+                  <span style={{ color: 'var(--text-primary)' }}>{statusLabel}</span>
+                </span>
+            }
+            {clinchedResult && (
+              <span style={{ fontSize: 11, color: '#fbbf24', marginLeft: 8 }}>
+                · Clinched ({clinchedResult.summary})
+              </span>
+            )}
+            {!clinchedResult && status.finished && (
+              <span style={{ fontSize: 11, color: '#fbbf24', marginLeft: 8 }}>· Match over</span>
+            )}
+          </div>
+
+          {/* Hole progress dots */}
+          <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 12 }}>
+            {pars.map((_, i) => {
+              const r = status.results[i];
+              return (
+                <button key={i} onClick={() => { haptic('light'); setCurrentHole(i); }} style={{
+                  width: i === currentHole ? 22 : 8, height: 8, borderRadius: 4, border: 'none', cursor: 'pointer', padding: 0,
+                  background: i === currentHole ? BRAND.light
+                    : r === 1 ? 'rgba(74,222,128,0.55)' : r === 2 ? 'rgba(248,113,113,0.55)'
+                    : r === 3 ? 'rgba(251,191,36,0.55)' : 'var(--text-muted)',
+                  transform: i === currentHole ? 'scaleY(1.5)' : 'none',
+                  transition: 'all 0.2s',
+                }} />
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      {/* Hole scoring */}
+      <div style={{ maxWidth: 520, margin: '0 auto', padding: '20px 20px 0' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+          <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: 1.5 }}>
+            Hole {holeNum} Scores
+          </div>
+          {holeResult === 3 && <span style={{ fontSize: 12, color: '#fbbf24', fontWeight: 700 }}>= Halved</span>}
+          {holeResult === 1 && <span style={{ fontSize: 12, color: '#4ade80', fontWeight: 700 }}>▲ {formatName(p1.name).split(' ')[0]} wins hole</span>}
+          {holeResult === 2 && <span style={{ fontSize: 12, color: '#f87171', fontWeight: 700 }}>▲ {formatName(p2.name).split(' ')[0]} wins hole</span>}
+        </div>
+
+        <StrokeRow player={p1} score={p1Scores[currentHole]} par={par}
+          onChange={val => setScore(true, currentHole, val)}
+          holeResult={holeResult} isP1={true} opponent={p2} />
+
+        <StrokeRow player={p2} score={p2Scores[currentHole]} par={par}
+          onChange={val => setScore(false, currentHole, val)}
+          holeResult={holeResult} isP1={false} opponent={p1} />
+
+        {/* Running hole wins */}
+        <div style={{ display: 'flex', gap: 10, marginBottom: 20, marginTop: 4 }}>
+          {[{ player: p1, wins: status.p1Holes }, { player: p2, wins: status.p2Holes }].map(({ player, wins }, pi) => {
+            const leading = status.leader === (pi + 1);
+            return (
+              <div key={player.id} style={{ flex: 1, textAlign: 'center', padding: '10px 8px', background: leading ? 'rgba(74,222,128,0.07)' : 'var(--text-muted)', border: `1px solid ${leading ? 'rgba(74,222,128,0.18)' : 'var(--text-muted)'}`, borderRadius: 12 }}>
+                <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 2 }}>{formatName(player.name).split(' ')[0]}</div>
+                <div style={{ fontFamily: "'Syne', sans-serif", fontSize: 24, fontWeight: 800, color: leading ? '#4ade80' : 'var(--text-muted)', lineHeight: 1 }}>{wins}</div>
+                <div style={{ fontSize: 9, color: 'var(--text-muted)', marginTop: 2 }}>holes won</div>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Scorecard */}
+        <div style={{ marginBottom: 16 }}>
+          <div style={{ fontSize: 10, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: 1.5, marginBottom: 8 }}>Scorecard</div>
+          <Scorecard p1={p1} p2={p2} p1Scores={p1Scores} p2Scores={p2Scores} pars={pars}
+            status={status} currentHole={currentHole} onHoleClick={i => { haptic('light'); setCurrentHole(i); }}
+            startingHole={round.starting_hole} playoffPar={playoffPar} />
+        </div>
+      </div>
+
+      {/* Navigation */}
+      <div style={{ position: 'fixed', bottom: 70, left: 0, right: 0, padding: '12px 20px', background: 'var(--bg-nav)', borderTop: '1px solid var(--border)', backdropFilter: 'blur(10px)' }}>
+        <div style={{ maxWidth: 520, margin: '0 auto' }}>
+          {hasEarlyClinch && remainingHolesAfterCurrent > 0 && !continuePlayingRemaining && (
+            <div style={{
+              marginBottom: 10, padding: '10px 12px', borderRadius: 12,
+              background: 'rgba(251,191,36,0.1)', border: '1px solid rgba(251,191,36,0.28)',
+              display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10,
+            }}>
+              <div style={{ fontSize: 12, color: '#fbbf24', fontWeight: 600 }}>
+                Match won ({effectiveSummary}) · {remainingHolesAfterCurrent} hole{remainingHolesAfterCurrent === 1 ? '' : 's'} left
+              </div>
+              <button onClick={handleContinueRemainingHoles} style={{
+                padding: '6px 12px', borderRadius: 8,
+                background: 'rgba(251,191,36,0.18)', border: '1px solid rgba(251,191,36,0.4)',
+                color: '#fbbf24', fontSize: 11, fontWeight: 800, cursor: 'pointer', whiteSpace: 'nowrap',
+              }}>
+                Play Remaining Holes
+              </button>
+            </div>
+          )}
+          <div style={{ display: 'flex', gap: 10 }}>
+            <button onClick={handleBack} disabled={currentHole === 0} style={{
+              flex: 1, padding: '14px', borderRadius: 14,
+              background: 'var(--bg-card)', border: '1px solid var(--border-card)',
+              color: currentHole === 0 ? 'var(--text-muted)' : 'var(--text-primary)',
+              fontFamily: "'Syne', sans-serif", fontSize: 14, fontWeight: 700,
+              cursor: currentHole === 0 ? 'not-allowed' : 'pointer',
+              display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
+            }}>
+              <ChevronLeft size={16} /> Back
+            </button>
+            {hasEarlyClinch && remainingHolesAfterCurrent > 0 && continuePlayingRemaining && (
+              <button onClick={handleFinishClinchedNow} style={{
+                flex: 1, padding: '14px', borderRadius: 14,
+                background: 'var(--bg-card)', border: '1px solid rgba(251,191,36,0.35)',
+                color: '#fbbf24', fontFamily: "'Syne', sans-serif", fontSize: 13, fontWeight: 700,
+                cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
+              }}>
+                Summary
+              </button>
+            )}
+            <button onClick={handleNext} style={{
+              flex: 2, padding: '14px', borderRadius: 14,
+              background: `linear-gradient(135deg, ${BRAND.primary}, ${BRAND.accent})`,
+              border: '1px solid rgba(74,222,128,0.3)', color: '#ffffff',
+              fontFamily: "'Syne', sans-serif", fontSize: 14, fontWeight: 700, cursor: 'pointer',
+              display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
+            }}>
+              {status.finished && !continuePlayingRemaining
+                ? <><Check size={15} /> Finish Match</>
+                : currentHole >= p1Scores.length - 1
+                ? <><Check size={15} /> View Summary</>
+                : <>Next Hole <ChevronRight size={16} /></>
+              }
+            </button>
+          </div>
+        </div>
+      </div>
+      <GlobalStyles />
+    </div>
+  );
+};
