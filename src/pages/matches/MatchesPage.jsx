@@ -753,7 +753,73 @@ export const MatchesPage = ({ currentUser, isAdmin, courses, tournaments, player
     const { error } = await supabase.from('rounds').update({ status: newStatus }).eq('id', roundId);
     if (!error) setRounds(prev => prev.map(r => r.id === roundId ? { ...r, status: newStatus } : r));
   };
+const [syncingStandings, setSyncingStandings] = useState(false);
+const [syncSummary, setSyncSummary] = useState('');
 
+const handleForceSyncStandings = async () => {
+  if (!activeTournament) return;
+  setSyncingStandings(true);
+  setSyncSummary('');
+
+  try {
+    let repairedCount = 0;
+
+    // 1. Reconcile any scheduled matches that already have submitted round_scores
+    //    but are not yet marked 'complete'
+    const candidateMatches = matches.filter(m => m.status !== 'complete');
+
+    for (const match of candidateMatches) {
+      const p1Score = roundScores.find(
+        s => s.round_id === match.round_id && s.player_id === match.player1_id && s.submitted_at
+      );
+      const p2Score = roundScores.find(
+        s => s.round_id === match.round_id && s.player_id === match.player2_id && s.submitted_at
+      );
+
+      if (!p1Score && !p2Score) continue;
+
+      // In MatchPlayScorer, vs_par is saved as -1 (win), 0 (halved/draw), or +1 (loss)
+      let winnerId = null;
+      let isHalved = false;
+      let resultSummary = match.result_summary || 'Complete';
+
+      if (p1Score?.vs_par === -1 || p2Score?.vs_par === 1) {
+        winnerId = match.player1_id;
+      } else if (p2Score?.vs_par === -1 || p1Score?.vs_par === 1) {
+        winnerId = match.player2_id;
+      } else if (p1Score?.vs_par === 0 || p2Score?.vs_par === 0) {
+        isHalved = true;
+        resultSummary = 'All Square';
+      }
+
+      const { error: upErr } = await supabase
+        .from('matches')
+        .update({
+          status: 'complete',
+          winner_id: winnerId,
+          is_halved: isHalved,
+          result_summary: resultSummary,
+        })
+        .eq('id', match.id);
+
+      if (!upErr) repairedCount += 1;
+    }
+
+    // 2. Force fresh reload of rounds, matches, pools, and scores
+    await loadData();
+    await onDataChanged?.();
+
+    setSyncSummary(
+      repairedCount > 0
+        ? `Synced ${repairedCount} match${repairedCount === 1 ? '' : 'es'} and refreshed standings.`
+        : 'All match records checked — standings refreshed from latest data.'
+    );
+  } catch (err) {
+    setSyncSummary(`Sync error: ${err.message || 'Could not refresh standings.'}`);
+  } finally {
+    setSyncingStandings(false);
+  }
+};
   const handleResumeDraft = () => {
     if (!savedDraft) return;
     const holeCount = savedDraft.scoringFormat === 'matchplay'
