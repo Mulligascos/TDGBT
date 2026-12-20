@@ -653,7 +653,73 @@ const handleClearNoShowReport = async (matchId) => {
   const finalsRound = rounds.find(r => r.round_type === 'finals') || rounds[12];
   const poolMatchesCount = matches.filter(m => m.pool_id).length;
   const finalsMatchesCount = finalsRound ? matches.filter(m => m.round_id === finalsRound.id).length : 0;
+{onForceSyncStandings && (
+  <div style={{
+    background: 'var(--bg-card)',
+    border: '1px solid var(--border)',
+    borderRadius: 14,
+    padding: '14px 16px',
+    marginBottom: 16,
+  }}>
+    <div style={{
+      display: 'flex',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      gap: 12,
+    }}>
+      <div>
+        <div style={{
+          fontSize: 13,
+          fontWeight: 700,
+          color: 'var(--text-primary)',
+          fontFamily: "'Syne', sans-serif",
+        }}>
+          Standings & Match Sync
+        </div>
+        <div style={{
+          fontSize: 11,
+          color: 'var(--text-muted)',
+          marginTop: 2,
+        }}>
+          Checks submitted round scores against matches and refreshes pool tables
+        </div>
+      </div>
 
+      <button
+        onClick={onForceSyncStandings}
+        disabled={syncingStandings}
+        style={{
+          padding: '8px 14px',
+          borderRadius: 10,
+          fontSize: 12,
+          fontWeight: 700,
+          background: 'rgba(74,222,128,0.12)',
+          border: '1px solid rgba(74,222,128,0.3)',
+          color: '#4ade80',
+          cursor: syncingStandings ? 'not-allowed' : 'pointer',
+          opacity: syncingStandings ? 0.6 : 1,
+          whiteSpace: 'nowrap',
+        }}
+      >
+        {syncingStandings ? 'Syncing...' : '↻ Force Recalculate'}
+      </button>
+    </div>
+
+    {syncSummary && (
+      <div style={{
+        marginTop: 10,
+        padding: '8px 12px',
+        borderRadius: 10,
+        background: 'rgba(74,222,128,0.08)',
+        border: '1px solid rgba(74,222,128,0.2)',
+        fontSize: 12,
+        color: '#4ade80',
+      }}>
+        {syncSummary}
+      </div>
+    )}
+  </div>
+)}
 
   return (
     <div style={{ marginTop: 22, marginBottom: 22 }}>
@@ -2663,7 +2729,7 @@ const NAV_ITEMS = [
   { id: 'analytics',        label: 'Analytics',      icon: BarChart2 },
 ];
 
-export const AdminPanel = ({ currentUser, tournaments, rounds: roundsProp, courses, players, onDataChanged, onBack, pendingRequestsCount = 0 }) => {
+export const AdminPanel = ({ currentUser, tournaments, rounds: roundsProp, courses, players, onDataChanged, onBack, onForceSyncStandings,  syncingStandings = false,  syncSummary = '', pendingRequestsCount = 0 }) => {
   const [rounds, setRounds] = React.useState(roundsProp || []);
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
