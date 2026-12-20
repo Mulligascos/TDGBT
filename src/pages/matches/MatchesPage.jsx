@@ -956,6 +956,9 @@ const handleForceSyncStandings = async () => {
             courses={courses}
             players={players || []}
             onDataChanged={() => { loadData(); onDataChanged?.(); }}
+            onForceSyncStandings={handleForceSyncStandings}
+            syncingStandings={syncingStandings}
+            syncSummary={syncSummary}
           />
         </div>
         <SubTabBar activeTab={activeTab} setActiveTab={setActiveTab} isAdmin={isAdmin} isMatchplay={isMatchplay} />
