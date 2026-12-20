@@ -362,7 +362,8 @@ const RoundForm = ({ tournament, courses, existing, onSave, onBack }) => {
 };
 
 // ─── MATCHPLAY POOLS & FIXTURES PANEL ─────────────────────────────────────────
-const MatchplayPoolsManager = ({ tournament, rounds, players, onRefresh, showToast }) => {
+const MatchplayPoolsManager = ({ tournament, rounds, players, onRefresh, showToast,
+  onForceSyncStandings, syncingStandings = false, syncSummary = '', }) => {
   const [pools, setPools] = useState([]);
   const [poolPlayers, setPoolPlayers] = useState([]);
   const [matches, setMatches] = useState([]);
@@ -899,7 +900,7 @@ const handleClearNoShowReport = async (matchId) => {
   );
 };
 
-const TournamentsSection = ({ tournaments, rounds, courses, players, onRefresh, showToast }) => {
+const TournamentsSection = ({ tournaments, rounds, courses, players, onRefresh, showToast, onForceSyncStandings, syncingStandings, syncSummary }) => {
   const [view, setView] = useState('list');
   const [selected, setSelected] = useState(null);
   const [selectedRound, setSelectedRound] = useState(null);
@@ -943,6 +944,9 @@ const TournamentsSection = ({ tournaments, rounds, courses, players, onRefresh, 
             players={players || []}
             onRefresh={onRefresh}
             showToast={showToast}
+			onForceSyncStandings={onForceSyncStandings}
+      		syncingStandings={syncingStandings}
+      		syncSummary={syncSummary}
           />
         )}
 
@@ -2831,7 +2835,8 @@ export const AdminPanel = ({ currentUser, tournaments, rounds: roundsProp, cours
       {/* Content */}
       <div style={{ maxWidth: 520, margin: '0 auto', padding: '24px 20px' }}>
         {activeSection === 'tournaments' && (
-          <TournamentsSection tournaments={tournaments} rounds={rounds} courses={courses} players={players} onRefresh={onDataChanged} showToast={showToast} />
+          <TournamentsSection tournaments={tournaments} rounds={rounds} courses={courses} players={players} onRefresh={onDataChanged} showToast={showToast} onForceSyncStandings={onForceSyncStandings}
+    syncingStandings={syncingStandings} syncSummary={syncSummary} />
         )}
         {activeSection === 'members' && (
           <MembersSection players={players} onRefresh={onDataChanged} showToast={showToast} />
