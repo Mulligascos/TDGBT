@@ -1,9 +1,32 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../supabaseClient';
-import { BRAND, formatName, formatDate  } from '../utils';
-import { Badge, SectionLabel, EmptyState, LogoWatermark } from '../components/ui';
+import { BRAND, formatName, formatDate } from '../utils';
+import { SectionLabel, EmptyState, LogoWatermark } from '../components/ui';
 import { vsParLabel, vsParColor, parsToArray, totalPar } from '../utils/strokeplay';
 import { ChevronDown, ChevronUp, Search, X, Calendar } from 'lucide-react';
+
+// ─── SAFE HELPERS ─────────────────────────────────────────────────────────────
+const parseArray = (val) => {
+  if (Array.isArray(val)) return val;
+  if (!val) return [];
+  try {
+    const parsed = JSON.parse(val);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+};
+
+const parsePars = (pars, round) => {
+  if (!pars) return [];
+  const obj = typeof pars === 'string' ? (() => {
+    try { return JSON.parse(pars); } catch { return null; }
+  })() : pars;
+  if (!obj || typeof obj !== 'object') return [];
+  return parsToArray(obj, round?.starting_hole || 1, round?.total_holes || 18);
+};
+
+const getPlayerId = (p) => p?.id ?? p?.player_id;
 
 // ─── PERSONAL BESTS BANNER ────────────────────────────────────────────────────
 const PersonalBests = ({ myScores }) => {
@@ -52,15 +75,14 @@ const PersonalBests = ({ myScores }) => {
 
 // ─── HOLE-BY-HOLE GRID ────────────────────────────────────────────────────────
 const HoleGrid = ({ scores, pars }) => {
-  if (!scores || !pars || pars.length === 0) {
+  const holeScores = parseArray(scores);
+  if (holeScores.length === 0 || !pars || pars.length === 0) {
     return (
       <div style={{ fontSize: 12, color: 'var(--text-muted)', padding: '8px 0' }}>
         No hole-by-hole data available
       </div>
     );
   }
-
-  const holeScores = Array.isArray(scores) ? scores : [];
 
   return (
     <div style={{ overflowX: 'auto', marginTop: 12 }}>
@@ -123,44 +145,80 @@ const HoleGrid = ({ scores, pars }) => {
   );
 };
 
+// ─── MATCHPLAY BADGE HELPER ───────────────────────────────────────────────────
+const getMatchOutcome = (match, currentUserId) => {
+  if (!match) return null;
+  const isHalved = !!match.is_halved;
+  const isWin = !isHalved && match.winner_id === currentUserId;
+  const label = isHalved ? 'HALVED' : isWin ? 'WIN' : 'LOSS';
+  const color = isHalved ? '#fbbf24' : isWin ? '#4ade80' : '#f87171';
+  const bg = isHalved ? 'rgba(251,191,36,0.12)' : isWin ? 'rgba(74,222,128,0.12)' : 'rgba(248,113,113,0.12)';
+  const summary = match.result_summary ? ` ${match.result_summary}` : '';
+  return { text: `${label}${summary}`, color, bg };
+};
+
 // ─── ROUND HISTORY CARD ───────────────────────────────────────────────────────
-const RoundHistoryCard = ({ score, round, course, tournament, coPlayers, allPlayers }) => {
+const RoundHistoryCard = ({
+  score,
+  matchFallback,
+  currentUserId,
+  round,
+  course,
+  tournament,
+  coPlayers,
+  allPlayers,
+}) => {
   const [expanded, setExpanded] = useState(false);
 
-  const pars = course?.pars ? parsToArray(
-    typeof course.pars === 'string' ? JSON.parse(course.pars) : course.pars,
-    round?.starting_hole || 1,
-    round?.total_holes || 18
-  ) : [];
+  const pars = parsePars(course?.pars, round);
+  const holeScores = parseArray(score?.scores);
 
-  const holeScores = score.scores
-    ? (Array.isArray(score.scores) ? score.scores : JSON.parse(score.scores))
-    : [];
-
-  // Recalculate vs_par from hole scores + course pars (more reliable than stored value)
   const calcVsParFromHoles = (holes) => {
     if (!holes.length || !pars.length) return null;
-    // Only count regulation holes (ignore playoff extras beyond pars.length)
     const regulationHoles = holes.slice(0, pars.length);
     const strokes = regulationHoles.reduce((a, b) => a + (b ?? 0), 0);
     const par = totalPar(pars.slice(0, regulationHoles.length));
     return strokes - par;
   };
 
-  const myVsPar = calcVsParFromHoles(holeScores) ?? score.vs_par;
+  const isProxyFallback = !score && !!matchFallback;
+  const opponentId = matchFallback
+    ? (matchFallback.player1_id === currentUserId ? matchFallback.player2_id : matchFallback.player1_id)
+    : null;
+  const opponentScoreRow = isProxyFallback
+    ? coPlayers.find(s => s.player_id === opponentId) || coPlayers[0]
+    : null;
 
-  // Other players in the same round
+  const effectiveScore = score || opponentScoreRow;
+  const effectiveHoles = parseArray(effectiveScore?.scores);
+  const myVsPar = score
+    ? (calcVsParFromHoles(holeScores) ?? score.vs_par)
+    : (effectiveScore ? (calcVsParFromHoles(effectiveHoles) ?? effectiveScore.vs_par) : 0);
+
+  const computedStrokes = effectiveHoles.length
+    ? effectiveHoles.filter(s => s != null).reduce((a, b) => a + b, 0)
+    : null;
+  const displayStrokes = effectiveScore?.total_strokes ?? computedStrokes ?? '—';
+
   const others = coPlayers
-    .filter(s => s.player_id !== score.player_id)
-    .map(s => {
-      const p = allPlayers.find(p => p.id === s.player_id);
-      const hs = s.scores
-        ? (Array.isArray(s.scores) ? s.scores : JSON.parse(s.scores))
-        : [];
+    .filter(s => s.player_id !== (score?.player_id ?? currentUserId))
+    .map((s, idx) => {
+      const p = allPlayers.find(pl => getPlayerId(pl) === s.player_id);
+      const hs = parseArray(s.scores);
       const vp = calcVsParFromHoles(hs) ?? s.vs_par;
-      return { name: p?.name || 'Unknown', vs_par: vp, total_strokes: s.total_strokes, holeScores: hs };
+      const strokes = s.total_strokes ?? (hs.length ? hs.filter(x => x != null).reduce((a, b) => a + b, 0) : null);
+      return {
+        key: s.id || `${s.player_id}-${idx}`,
+        name: p?.name || p?.player_name || 'Unknown',
+        vs_par: vp,
+        total_strokes: strokes,
+        holeScores: hs,
+        submittedByOther: s.submitted_by && s.submitted_by !== s.player_id,
+      };
     })
-    .sort((a, b) => a.vs_par - b.vs_par);
+    .sort((a, b) => (a.vs_par ?? 999) - (b.vs_par ?? 999));
+
+  const outcome = getMatchOutcome(matchFallback, currentUserId);
 
   return (
     <div style={{
@@ -189,14 +247,24 @@ const RoundHistoryCard = ({ score, round, course, tournament, coPlayers, allPlay
             {vsParLabel(myVsPar)}
           </div>
           <div style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 2 }}>
-            {score.total_strokes}
+            {displayStrokes}
           </div>
         </div>
 
         {/* Info */}
         <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-primary)', marginBottom: 3 }}>
-            {course?.name || 'Unknown course'}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 3 }}>
+            <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-primary)' }}>
+              {course?.name || 'Unknown course'}
+            </div>
+            {outcome && (
+              <span style={{
+                fontSize: 10, fontWeight: 800, padding: '2px 7px', borderRadius: 6,
+                color: outcome.color, background: outcome.bg,
+              }}>
+                {outcome.text}
+              </span>
+            )}
           </div>
           <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
             {formatDate(round?.scheduled_date)}
@@ -204,6 +272,11 @@ const RoundHistoryCard = ({ score, round, course, tournament, coPlayers, allPlay
               <span style={{ marginLeft: 6, color: BRAND.light + '99' }}>· {tournament.name}</span>
             )}
           </div>
+          {isProxyFallback && (
+            <div style={{ fontSize: 11, color: '#fbbf24', marginTop: 3 }}>
+              Opponent-submitted scorecard
+            </div>
+          )}
           {others.length > 0 && (
             <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 3 }}>
               with {others.slice(0, 3).map(o => formatName(o.name)).join(', ')}
@@ -224,36 +297,32 @@ const RoundHistoryCard = ({ score, round, course, tournament, coPlayers, allPlay
           borderTop: '1px solid var(--border)',
           padding: '12px 16px 16px',
         }}>
-          {/* Hole grid */}
-          {pars.length > 0 && holeScores.length > 0 ? (
-            <HoleGrid scores={holeScores} pars={pars} />
+          {pars.length > 0 && effectiveHoles.length > 0 ? (
+            <HoleGrid scores={effectiveHoles} pars={pars} />
           ) : (
             <div style={{ fontSize: 12, color: 'var(--text-muted)', padding: '4px 0' }}>
               No hole-by-hole data for this round
             </div>
           )}
 
-          {/* Other players — full scorecards */}
           {others.length > 0 && (
             <div style={{ marginTop: 16 }}>
               {others.map(o => (
-                <div key={o.name} style={{
+                <div key={o.key} style={{
                   marginBottom: 14, paddingTop: 14,
                   borderTop: '1px solid var(--border)',
                 }}>
-                  {/* Player header */}
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
                     <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: 0.8 }}>
                       {formatName(o.name)}
                     </div>
                     <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-                      <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>{o.total_strokes} strokes</span>
+                      <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>{o.total_strokes ?? '—'} strokes</span>
                       <span style={{ fontSize: 13, fontWeight: 800, color: vsParColor(o.vs_par), fontFamily: 'Arial, sans-serif' }}>
                         {vsParLabel(o.vs_par)}
                       </span>
                     </div>
                   </div>
-                  {/* Hole grid */}
                   {pars.length > 0 && o.holeScores.length > 0
                     ? <HoleGrid scores={o.holeScores} pars={pars} />
                     : <div style={{ fontSize: 11, color: 'var(--text-muted)', padding: '4px 0' }}>No hole data</div>
@@ -274,7 +343,6 @@ const FilterBar = ({ playerFilter, setPlayerFilter, dateFrom, setDateFrom, dateT
 
   return (
     <div style={{ marginBottom: 20 }}>
-      {/* Search + toggle */}
       <div style={{ display: 'flex', gap: 8, marginBottom: showFilters ? 10 : 0 }}>
         <div style={{ flex: 1, position: 'relative' }}>
           <Search size={15} style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
@@ -290,11 +358,14 @@ const FilterBar = ({ playerFilter, setPlayerFilter, dateFrom, setDateFrom, dateT
             }}
           >
             <option value="" style={{ background: 'var(--bg-nav)', color: 'var(--text-secondary)' }}>Filter by player...</option>
-            {allPlayers.map(p => (
-              <option key={p.id} value={p.id} style={{ background: 'var(--bg-nav)', color: 'var(--text-primary)' }}>
-                {formatName(p.name)}
-              </option>
-            ))}
+            {allPlayers.map(p => {
+              const pid = getPlayerId(p);
+              return (
+                <option key={pid} value={pid} style={{ background: 'var(--bg-nav)', color: 'var(--text-primary)' }}>
+                  {formatName(p.name || p.player_name)}
+                </option>
+              );
+            })}
           </select>
         </div>
 
@@ -323,7 +394,6 @@ const FilterBar = ({ playerFilter, setPlayerFilter, dateFrom, setDateFrom, dateT
         )}
       </div>
 
-      {/* Date range */}
       {showFilters && (
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
           <div>
@@ -360,14 +430,12 @@ const FilterBar = ({ playerFilter, setPlayerFilter, dateFrom, setDateFrom, dateT
   );
 };
 
-
 // ─── ACTIVITY CALENDAR ────────────────────────────────────────────────────────
-const ActivityCalendar = ({ myScores, playedRounds, allScheduledRounds, onClose }) => {
+const ActivityCalendar = ({ playedRounds, allScheduledRounds }) => {
   const today = new Date();
   const [viewYear, setViewYear] = useState(today.getFullYear());
-  const [viewMonth, setViewMonth] = useState(today.getMonth()); // 0-indexed
+  const [viewMonth, setViewMonth] = useState(today.getMonth());
 
-  // Build a map of date string → { played: count, scheduled: bool, active: bool }
   const dateMap = {};
 
   playedRounds.forEach(round => {
@@ -401,7 +469,6 @@ const ActivityCalendar = ({ myScores, playedRounds, allScheduledRounds, onClose 
   const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
   const todayStr = today.toISOString().split('T')[0];
 
-  // Build grid cells
   const cells = [];
   for (let i = 0; i < firstDay; i++) cells.push(null);
   for (let d = 1; d <= daysInMonth; d++) cells.push(d);
@@ -411,7 +478,6 @@ const ActivityCalendar = ({ myScores, playedRounds, allScheduledRounds, onClose 
       background: 'var(--bg-card)', border: '1px solid var(--border)',
       borderRadius: 18, padding: '18px 16px', marginBottom: 24,
     }}>
-      {/* Header */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
         <button onClick={prevMonth} style={{ background: 'none', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer', fontSize: 18, padding: '4px 8px' }}>‹</button>
         <div style={{ fontFamily: "'Syne', sans-serif", fontSize: 16, fontWeight: 800, color: 'var(--text-primary)' }}>
@@ -420,14 +486,12 @@ const ActivityCalendar = ({ myScores, playedRounds, allScheduledRounds, onClose 
         <button onClick={nextMonth} style={{ background: 'none', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer', fontSize: 18, padding: '4px 8px' }}>›</button>
       </div>
 
-      {/* Day headers */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 2, marginBottom: 4 }}>
         {dayNames.map(d => (
           <div key={d} style={{ textAlign: 'center', fontSize: 10, fontWeight: 700, color: 'var(--text-muted)', padding: '4px 0', textTransform: 'uppercase', letterSpacing: 0.5 }}>{d}</div>
         ))}
       </div>
 
-      {/* Day cells */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 2 }}>
         {cells.map((day, idx) => {
           if (!day) return <div key={`empty-${idx}`} />;
@@ -467,10 +531,7 @@ const ActivityCalendar = ({ myScores, playedRounds, allScheduledRounds, onClose 
                 {day}
               </span>
               {hasPlayed && (
-                <span style={{
-                  fontSize: 9, fontWeight: 800, color: '#4ade80',
-                  lineHeight: 1, marginTop: 1,
-                }}>
+                <span style={{ fontSize: 9, fontWeight: 800, color: '#4ade80', lineHeight: 1, marginTop: 1 }}>
                   {info.played}
                 </span>
               )}
@@ -484,7 +545,6 @@ const ActivityCalendar = ({ myScores, playedRounds, allScheduledRounds, onClose 
         })}
       </div>
 
-      {/* Legend */}
       <div style={{ display: 'flex', gap: 16, marginTop: 14, flexWrap: 'wrap' }}>
         {[
           { color: 'rgba(74,222,128,0.4)', label: 'Rounds played' },
@@ -503,7 +563,9 @@ const ActivityCalendar = ({ myScores, playedRounds, allScheduledRounds, onClose 
 
 // ─── MAIN HISTORY PAGE ────────────────────────────────────────────────────────
 export const HistoryPage = ({ currentUser, players }) => {
+  const currentUserId = getPlayerId(currentUser);
   const [myScores, setMyScores] = useState([]);
+  const [completedMatches, setCompletedMatches] = useState([]);
   const [rounds, setRounds] = useState([]);
   const [allRoundScores, setAllRoundScores] = useState([]);
   const [courses, setCourses] = useState([]);
@@ -512,7 +574,6 @@ export const HistoryPage = ({ currentUser, players }) => {
   const [loading, setLoading] = useState(true);
   const [showCalendar, setShowCalendar] = useState(false);
 
-  // Filters
   const [playerFilter, setPlayerFilter] = useState('');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
@@ -520,25 +581,37 @@ export const HistoryPage = ({ currentUser, players }) => {
   const hasFilters = !!(playerFilter || dateFrom || dateTo);
 
   const loadHistory = useCallback(async () => {
-    if (!currentUser) return;
+    if (!currentUserId) return;
     setLoading(true);
     try {
-      // Load all round_scores for current user
-      const { data: myScoresData } = await supabase
-        .from('round_scores')
-        .select('*')
-        .eq('player_id', currentUser.id)
-        .order('submitted_at', { ascending: false });
+      const [myScoresRes, matchesRes] = await Promise.all([
+        supabase
+          .from('round_scores')
+          .select('*')
+          .eq('player_id', currentUserId)
+          .order('submitted_at', { ascending: false }),
+        supabase
+          .from('matches')
+          .select('*')
+          .eq('status', 'complete')
+          .or(`player1_id.eq.${currentUserId},player2_id.eq.${currentUserId}`),
+      ]);
 
-      if (!myScoresData || myScoresData.length === 0) {
+      const myScoresData = myScoresRes.data || [];
+      const matchesData = matchesRes.data || [];
+
+      const roundIds = [...new Set([
+        ...myScoresData.map(s => s.round_id),
+        ...matchesData.map(m => m.round_id),
+      ].filter(Boolean))];
+
+      if (roundIds.length === 0) {
         setMyScores([]);
+        setCompletedMatches([]);
         setLoading(false);
         return;
       }
 
-      const roundIds = [...new Set(myScoresData.map(s => s.round_id))];
-
-      // Load all supporting data in parallel
       const [roundsRes, allScoresRes, coursesRes, tournamentsRes, scheduledRes] = await Promise.allSettled([
         supabase.from('rounds').select('*').in('id', roundIds),
         supabase.from('round_scores').select('*').in('round_id', roundIds),
@@ -548,6 +621,7 @@ export const HistoryPage = ({ currentUser, players }) => {
       ]);
 
       setMyScores(myScoresData);
+      setCompletedMatches(matchesData);
       setRounds(roundsRes.value?.data || []);
       setAllRoundScores(allScoresRes.value?.data || []);
       setCourses(coursesRes.value?.data || []);
@@ -558,25 +632,50 @@ export const HistoryPage = ({ currentUser, players }) => {
     } finally {
       setLoading(false);
     }
-  }, [currentUser]);
+  }, [currentUserId]);
 
   useEffect(() => { loadHistory(); }, [loadHistory]);
 
-  // Apply filters
-  const filteredScores = myScores.filter(score => {
-    const round = rounds.find(r => r.id === score.round_id);
+  // Combine personal round_scores entries + opponent-scored completed matches missing a personal row
+  const entries = (() => {
+    const scoreRoundIds = new Set(myScores.map(s => s.round_id));
+    const list = myScores.map(score => ({
+      key: score.id,
+      round_id: score.round_id,
+      sortDate: score.submitted_at || '',
+      score,
+      matchFallback: completedMatches.find(m => m.round_id === score.round_id) || null,
+    }));
+
+    completedMatches.forEach(match => {
+      if (!scoreRoundIds.has(match.round_id)) {
+        const round = rounds.find(r => r.id === match.round_id);
+        list.push({
+          key: `match-${match.id}`,
+          round_id: match.round_id,
+          sortDate: round?.scheduled_date || '',
+          score: null,
+          matchFallback: match,
+        });
+      }
+    });
+
+    return list;
+  })();
+
+  const filteredEntries = entries.filter(entry => {
+    const round = rounds.find(r => r.id === entry.round_id);
     if (!round) return false;
 
-    // Date range filter
     if (dateFrom && round.scheduled_date < dateFrom) return false;
     if (dateTo && round.scheduled_date > dateTo) return false;
 
-    // Player filter — only show rounds where this player also played
     if (playerFilter) {
-      const playedTogether = allRoundScores.some(
-        s => s.round_id === score.round_id && s.player_id === playerFilter
+      const inScores = allRoundScores.some(s => s.round_id === entry.round_id && s.player_id === playerFilter);
+      const inMatch = entry.matchFallback && (
+        entry.matchFallback.player1_id === playerFilter || entry.matchFallback.player2_id === playerFilter
       );
-      if (!playedTogether) return false;
+      if (!inScores && !inMatch) return false;
     }
 
     return true;
@@ -588,12 +687,10 @@ export const HistoryPage = ({ currentUser, players }) => {
     setDateTo('');
   };
 
-  // Other players to show in filter (exclude self)
-  const otherPlayers = (players || []).filter(p => p.id !== currentUser.id);
+  const otherPlayers = (players || []).filter(p => getPlayerId(p) !== currentUserId);
 
   return (
     <div style={pageStyle}>
-      {/* Header */}
       <div style={{
         background: 'var(--bg-header)',
         padding: '36px 20px 14px',
@@ -611,7 +708,7 @@ export const HistoryPage = ({ currentUser, players }) => {
           </div>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 4 }}>
             <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
-              {formatName(currentUser.name)} · all completed rounds
+              {formatName(currentUser.name || currentUser.player_name)} · all completed rounds
             </div>
             <button onClick={() => setShowCalendar(c => !c)} style={{
               padding: '6px 12px', borderRadius: 10, cursor: 'pointer',
@@ -628,12 +725,11 @@ export const HistoryPage = ({ currentUser, players }) => {
       </div>
 
       <div style={{ maxWidth: 520, margin: '0 auto', padding: '24px 20px 0' }}>
-
         {loading ? (
           <div style={{ textAlign: 'center', padding: '60px 0', color: 'var(--text-muted)' }}>
             Loading history...
           </div>
-        ) : myScores.length === 0 ? (
+        ) : entries.length === 0 ? (
           <EmptyState
             icon="📋"
             title="No rounds yet"
@@ -641,19 +737,15 @@ export const HistoryPage = ({ currentUser, players }) => {
           />
         ) : (
           <>
-            {/* Calendar */}
             {showCalendar && (
               <ActivityCalendar
-                myScores={myScores}
                 playedRounds={rounds}
                 allScheduledRounds={allScheduledRounds}
               />
             )}
 
-            {/* Personal bests */}
             <PersonalBests myScores={myScores} />
 
-            {/* Filters */}
             <FilterBar
               playerFilter={playerFilter}
               setPlayerFilter={setPlayerFilter}
@@ -666,26 +758,26 @@ export const HistoryPage = ({ currentUser, players }) => {
               hasFilters={hasFilters}
             />
 
-            {/* Results count */}
             {hasFilters && (
               <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 14 }}>
-                {filteredScores.length} round{filteredScores.length !== 1 ? 's' : ''} found
+                {filteredEntries.length} round{filteredEntries.length !== 1 ? 's' : ''} found
               </div>
             )}
 
-            {/* Round cards */}
-            {filteredScores.length === 0 ? (
+            {filteredEntries.length === 0 ? (
               <EmptyState icon="🔍" title="No rounds match" subtitle="Try adjusting your filters" />
             ) : (
-              filteredScores.map(score => {
-                const round = rounds.find(r => r.id === score.round_id);
+              filteredEntries.map(entry => {
+                const round = rounds.find(r => r.id === entry.round_id);
                 const course = courses.find(c => c.id === round?.course_id);
                 const tournament = tournaments.find(t => t.id === round?.tournament_id);
-                const coPlayers = allRoundScores.filter(s => s.round_id === score.round_id);
+                const coPlayers = allRoundScores.filter(s => s.round_id === entry.round_id);
                 return (
                   <RoundHistoryCard
-                    key={score.id}
-                    score={score}
+                    key={entry.key}
+                    score={entry.score}
+                    matchFallback={entry.matchFallback}
+                    currentUserId={currentUserId}
                     round={round}
                     course={course}
                     tournament={tournament}
