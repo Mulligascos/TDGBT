@@ -3,7 +3,7 @@ import { supabase } from '../supabaseClient';
 import { BRAND, formatName, formatDate, haptic } from '../utils';
 import { EmptyState, LogoWatermark } from '../components/ui';
 import { ChevronLeft, Plus, Check, X, Search, MapPin } from 'lucide-react';
-import { ensureSession } from '../utils/ensureSession';
+import { ensureSession } from '../hooks/ensureSession';
 
 // ─── STYLES ───────────────────────────────────────────────────────────────────
 const pageStyle = {
