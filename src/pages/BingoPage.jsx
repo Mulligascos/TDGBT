@@ -315,6 +315,7 @@ export const BingoAdminSection = ({ currentUser, showToast }) => {
     const { data } = await supabase.from('bingo_items').select('*').eq('season_id', seasonId).order('position');
     setItems(data || []);
   }, []);
+  
 const createSeason = async () => {
   if (!form.name?.trim() || !form.starts_at || !form.ends_at) {
     showToast('Fill in all fields', 'error');
@@ -352,14 +353,18 @@ const createSeason = async () => {
       return;
     }
 
-    // Optional: if your page generates default cards or tracks an active season ID,
-    // wire those calls here and surface any follow-up error before closing the modal.
-    setForm({ name: '', starts_at: '', ends_at: '' });
-    if (typeof setShowCreateModal === 'function') setShowCreateModal(false);
-    if (typeof loadSeasons === 'function') await loadSeasons();
-    if (typeof onSeasonCreated === 'function') onSeasonCreated(season);
+    const toInsert = DEFAULT_BINGO_ITEMS.map(item => ({ ...item, season_id: season.id }));
+    const { error: itemsError } = await supabase.from('bingo_items').insert(toInsert);
+    if (itemsError) {
+      console.error('[createSeason] seed items error:', itemsError);
+      showToast(`Season created, but items failed: ${itemsError.message}`, 'error');
+    } else {
+      showToast('Season created with default items!', 'success');
+    }
 
-    showToast(`Season "${season.name}" created`, 'success');
+    setForm({ name: '', starts_at: '', ends_at: '' });
+    setView('list');
+    await loadSeasons();
   } catch (err) {
     console.error('[createSeason] unexpected error:', err);
     showToast(err?.message || 'Failed to create season', 'error');
@@ -367,7 +372,6 @@ const createSeason = async () => {
     setSaving(false);
   }
 };
-
     // Seed default items
     const toInsert = DEFAULT_BINGO_ITEMS.map(item => ({ ...item, season_id: season.id }));
     await supabase.from('bingo_items').insert(toInsert);
