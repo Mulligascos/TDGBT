@@ -830,7 +830,207 @@ const handleClearNoShowReport = async (matchId) => {
           </Card>
         );
       })}
+const NoShowQueue = ({ matches, rounds, players, currentUser, working, setWorking, onDone, showToast }) => {
+  const [selectedMatch, setSelectedMatch] = useState(null);
+  const [absentChoice, setAbsentChoice] = useState(''); // playerId | 'BOTH'
+  const [notes, setNotes] = useState('');
+  const [confirming, setConfirming] = useState(false);
 
+  const completeRoundIds = new Set(
+    rounds.filter(r => r.status === 'complete').map(r => r.id)
+  );
+  const roundMap = Object.fromEntries(rounds.map((r, i) => [r.id, { ...r, roundNumber: i + 1 }]));
+  const playerName = (id) => formatName(players.find(p => p.id === id)?.name || 'Unknown');
+
+  const unplayedInCompletedRounds = matches.filter(
+    m => completeRoundIds.has(m.round_id) && m.status !== 'complete'
+  );
+
+  if (unplayedInCompletedRounds.length === 0) return null;
+
+  const openReview = (match) => {
+    setSelectedMatch(match);
+    setAbsentChoice(match.player1_id);
+    setNotes(match.no_show_note || '');
+    setConfirming(false);
+  };
+
+  const handleValidate = async () => {
+    if (!selectedMatch || !absentChoice) return;
+    setWorking(true);
+
+    const isDouble = absentChoice === 'BOTH';
+    const absentId = isDouble ? null : absentChoice;
+    const presentId = isDouble
+      ? null
+      : (selectedMatch.player1_id === absentId ? selectedMatch.player2_id : selectedMatch.player1_id);
+
+    const p1Points = isDouble ? 0 : (selectedMatch.player1_id === presentId ? 4 : 0);
+    const p2Points = isDouble ? 0 : (selectedMatch.player2_id === presentId ? 4 : 0);
+
+    const { error } = await supabase
+      .from('matches')
+      .update({
+        status: 'complete',
+        winner_id: presentId,
+        no_show_player_id: absentId,
+        is_halved: false,
+        resolution_type: isDouble ? 'double_no_show' : 'no_show',
+        player1_points: p1Points,
+        player2_points: p2Points,
+        result_summary: isDouble ? 'Double No-Show (0/0)' : 'Win by No-Show',
+        admin_notes: notes.trim() || null,
+        resolved_by: currentUser?.id || null,
+        resolved_at: new Date().toISOString(),
+      })
+      .eq('id', selectedMatch.id);
+
+    setWorking(false);
+    if (error) {
+      showToast(error.message, 'error');
+      return;
+    }
+
+    setConfirming(false);
+    setSelectedMatch(null);
+    showToast(
+      isDouble
+        ? 'Double no-show saved (0 pts each)'
+        : `Saved: ${playerName(presentId)} awarded 4 pts, ${playerName(absentId)} 0 pts`
+    );
+    await onDone();
+  };
+
+  return (
+    <Card style={{ marginBottom: 12, border: '1px solid rgba(251,191,36,0.35)' }}>
+      <div style={{ fontSize: 13, fontWeight: 700, color: '#fbbf24', marginBottom: 6 }}>
+        ⚠️ Unplayed Matches in Completed Rounds ({unplayedInCompletedRounds.length})
+      </div>
+      <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 10 }}>
+        Validate forfeits and assign points (winner 4 pts, no-show 0 pts).
+      </div>
+
+      {unplayedInCompletedRounds.map(m => {
+        const r = roundMap[m.round_id];
+        const daysSinceRound = r?.scheduled_date
+          ? Math.floor((Date.now() - new Date(r.scheduled_date)) / 86400000)
+          : null;
+        return (
+          <div
+            key={m.id}
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: 10,
+              padding: '8px 0',
+              borderBottom: '1px solid var(--border)',
+            }}
+          >
+            <div>
+              <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)' }}>
+                {playerName(m.player1_id)} vs {playerName(m.player2_id)}
+              </div>
+              <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                Round {r?.roundNumber || '?'} · {m.match_label || 'Pool'}
+                {m.no_show_reported_by ? ' · Reported' : ''}
+                {daysSinceRound != null ? ` · ${daysSinceRound}d ago` : ''}
+              </div>
+            </div>
+            <Btn small variant="warning" disabled={working} onClick={() => openReview(m)}>
+              Validate
+            </Btn>
+          </div>
+        );
+      })}
+
+      {selectedMatch && (
+        <div
+          style={{
+            marginTop: 12,
+            padding: 12,
+            borderRadius: 12,
+            background: 'var(--bg-input)',
+            border: '1px solid var(--border-card)',
+          }}
+        >
+          <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 8 }}>
+            Confirm No-Show: {playerName(selectedMatch.player1_id)} vs {playerName(selectedMatch.player2_id)}
+          </div>
+          {[
+            { val: selectedMatch.player1_id, txt: `${playerName(selectedMatch.player1_id)} no-show → 0 / 4 pts` },
+            { val: selectedMatch.player2_id, txt: `${playerName(selectedMatch.player2_id)} no-show → 4 / 0 pts` },
+            { val: 'BOTH', txt: 'Both no-show → 0 / 0 pts' },
+          ].map(opt => (
+            <label
+              key={opt.val}
+              style={{
+                display: 'flex',
+                gap: 8,
+                alignItems: 'center',
+                fontSize: 12,
+                marginBottom: 6,
+                cursor: 'pointer',
+              }}
+            >
+              <input
+                type="radio"
+                name="noshow-choice"
+                checked={absentChoice === opt.val}
+                onChange={() => {
+                  setAbsentChoice(opt.val);
+                  setConfirming(false);
+                }}
+              />
+              {opt.txt}
+            </label>
+          ))}
+          <Inp
+            value={notes}
+            onChange={e => setNotes(e.target.value)}
+            placeholder="Optional admin note (e.g. confirmed via captain)"
+            style={{ marginTop: 6, marginBottom: 10, padding: '8px 10px', fontSize: 12 }}
+          />
+          {!confirming ? (
+            <div style={{ display: 'flex', gap: 8 }}>
+              <Btn small disabled={working} onClick={() => setConfirming(true)}>
+                Approve & Assign Points
+              </Btn>
+              <Btn small variant="ghost" disabled={working} onClick={() => setSelectedMatch(null)}>
+                Cancel
+              </Btn>
+            </div>
+          ) : (
+            <div
+              style={{
+                padding: '10px 12px',
+                borderRadius: 10,
+                background: 'rgba(251,191,36,0.12)',
+                border: '1px solid rgba(251,191,36,0.35)',
+              }}
+            >
+              <div style={{ fontSize: 12, fontWeight: 700, color: '#fbbf24', marginBottom: 8 }}>
+                {absentChoice === 'BOTH'
+                  ? `Confirm double no-show: ${playerName(selectedMatch.player1_id)} (0 pts) & ${playerName(selectedMatch.player2_id)} (0 pts)?`
+                  : `Confirm: ${playerName(selectedMatch.player1_id === absentChoice ? selectedMatch.player2_id : selectedMatch.player1_id)} gets 4 pts, ${playerName(absentChoice)} gets 0 pts?`}
+              </div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <Btn small variant="warning" disabled={working} onClick={handleValidate}>
+                  {working ? 'Saving...' : 'Yes, Save Result'}
+                </Btn>
+                <Btn small variant="ghost" disabled={working} onClick={() => setConfirming(false)}>
+                  Back
+                </Btn>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </Card>
+  );
+};
+
+		
       {/* Step 2 & 3: Generate 12-Round Schedule & Finals */}
       <Card style={{ marginTop: 12 }}>
         <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-primary)', marginBottom: 6 }}>
