@@ -205,13 +205,145 @@ const BackHeader = ({ title, onBack }) => (
     <div style={{ fontSize: 20, fontWeight: 800, color: 'var(--text-primary)', fontFamily: "'Syne', sans-serif" }}>{title}</div>
   </div>
 );
+const getResolutionOptions = (match, playerName) => {
+  const p1 = playerName(match.player1_id);
+  const p2 = playerName(match.player2_id);
+  return [
+    {
+      val: `PLAYED_WIN_${match.player1_id}`,
+      txt: `${p1} won (played, not scored) → 4 / 1 pts`,
+      winnerId: match.player1_id,
+      absentId: null,
+      p1Points: 4,
+      p2Points: 1,
+      resolutionType: 'normal',
+      summary: `${p1} won (Admin recorded)`,
+      confirmText: `Confirm played match: ${p1} gets 4 pts, ${p2} gets 1 pt?`,
+      toastText: `Saved: ${p1} awarded 4 pts, ${p2} 1 pt`,
+    },
+    {
+      val: `PLAYED_WIN_${match.player2_id}`,
+      txt: `${p2} won (played, not scored) → 1 / 4 pts`,
+      winnerId: match.player2_id,
+      absentId: null,
+      p1Points: 1,
+      p2Points: 4,
+      resolutionType: 'normal',
+      summary: `${p2} won (Admin recorded)`,
+      confirmText: `Confirm played match: ${p2} gets 4 pts, ${p1} gets 1 pt?`,
+      toastText: `Saved: ${p2} awarded 4 pts, ${p1} 1 pt`,
+    },
+    {
+      val: `NOSHOW_${match.player1_id}`,
+      txt: `${p1} no-show → 0 / 4 pts`,
+      winnerId: match.player2_id,
+      absentId: match.player1_id,
+      p1Points: 0,
+      p2Points: 4,
+      resolutionType: 'no_show',
+      summary: 'Win by No-Show',
+      confirmText: `Confirm no-show: ${p2} gets 4 pts, ${p1} gets 0 pts?`,
+      toastText: `Saved: ${p2} awarded 4 pts, ${p1} 0 pts`,
+    },
+    {
+      val: `NOSHOW_${match.player2_id}`,
+      txt: `${p2} no-show → 4 / 0 pts`,
+      winnerId: match.player1_id,
+      absentId: match.player2_id,
+      p1Points: 4,
+      p2Points: 0,
+      resolutionType: 'no_show',
+      summary: 'Win by No-Show',
+      confirmText: `Confirm no-show: ${p1} gets 4 pts, ${p2} gets 0 pts?`,
+      toastText: `Saved: ${p1} awarded 4 pts, ${p2} 0 pts`,
+    },
+    {
+      val: 'BOTH_NOSHOW',
+      txt: 'Both no-show → 0 / 0 pts',
+      winnerId: null,
+      absentId: null,
+      p1Points: 0,
+      p2Points: 0,
+      resolutionType: 'double_no_show',
+      summary: 'Double No-Show (0/0)',
+      confirmText: `Confirm double no-show: ${p1} (0 pts) & ${p2} (0 pts)?`,
+      toastText: 'Double no-show saved (0 pts each)',
+    },
+  ];
+};
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // NO-SHOW QUEUE (ADMIN VALIDATION + PRE-SAVE CONFIRMATION)
 // ═══════════════════════════════════════════════════════════════════════════════
+const getResolutionOptions = (match, playerName) => {
+  const p1 = playerName(match.player1_id);
+  const p2 = playerName(match.player2_id);
+  return [
+    {
+      val: `PLAYED_WIN_${match.player1_id}`,
+      txt: `${p1} won (played, not scored) → 4 / 1 pts`,
+      winnerId: match.player1_id,
+      absentId: null,
+      p1Points: 4,
+      p2Points: 1,
+      resolutionType: 'normal',
+      summary: `${p1} won (Admin recorded)`,
+      confirmText: `Confirm played match: ${p1} gets 4 pts, ${p2} gets 1 pt?`,
+      toastText: `Saved: ${p1} awarded 4 pts, ${p2} 1 pt`,
+    },
+    {
+      val: `PLAYED_WIN_${match.player2_id}`,
+      txt: `${p2} won (played, not scored) → 1 / 4 pts`,
+      winnerId: match.player2_id,
+      absentId: null,
+      p1Points: 1,
+      p2Points: 4,
+      resolutionType: 'normal',
+      summary: `${p2} won (Admin recorded)`,
+      confirmText: `Confirm played match: ${p2} gets 4 pts, ${p1} gets 1 pt?`,
+      toastText: `Saved: ${p2} awarded 4 pts, ${p1} 1 pt`,
+    },
+    {
+      val: `NOSHOW_${match.player1_id}`,
+      txt: `${p1} no-show → 0 / 4 pts`,
+      winnerId: match.player2_id,
+      absentId: match.player1_id,
+      p1Points: 0,
+      p2Points: 4,
+      resolutionType: 'no_show',
+      summary: 'Win by No-Show',
+      confirmText: `Confirm no-show: ${p2} gets 4 pts, ${p1} gets 0 pts?`,
+      toastText: `Saved: ${p2} awarded 4 pts, ${p1} 0 pts`,
+    },
+    {
+      val: `NOSHOW_${match.player2_id}`,
+      txt: `${p2} no-show → 4 / 0 pts`,
+      winnerId: match.player1_id,
+      absentId: match.player2_id,
+      p1Points: 4,
+      p2Points: 0,
+      resolutionType: 'no_show',
+      summary: 'Win by No-Show',
+      confirmText: `Confirm no-show: ${p1} gets 4 pts, ${p2} gets 0 pts?`,
+      toastText: `Saved: ${p1} awarded 4 pts, ${p2} 0 pts`,
+    },
+    {
+      val: 'BOTH_NOSHOW',
+      txt: 'Both no-show → 0 / 0 pts',
+      winnerId: null,
+      absentId: null,
+      p1Points: 0,
+      p2Points: 0,
+      resolutionType: 'double_no_show',
+      summary: 'Double No-Show (0/0)',
+      confirmText: `Confirm double no-show: ${p1} (0 pts) & ${p2} (0 pts)?`,
+      toastText: 'Double no-show saved (0 pts each)',
+    },
+  ];
+};
 const NoShowQueue = ({ matches, rounds, players, currentUser, working, setWorking, onDone, showToast }) => {
   const [selectedMatch, setSelectedMatch] = useState(null);
-  const [absentChoice, setAbsentChoice] = useState(''); // playerId | 'BOTH'
+  const [outcomeVal, setOutcomeVal] = useState('');
   const [notes, setNotes] = useState('');
   const [confirming, setConfirming] = useState(false);
 
@@ -229,35 +361,29 @@ const NoShowQueue = ({ matches, rounds, players, currentUser, working, setWorkin
 
   const openReview = (match) => {
     setSelectedMatch(match);
-    setAbsentChoice(match.player1_id);
+    setOutcomeVal(`PLAYED_WIN_${match.player1_id}`);
     setNotes(match.no_show_note || match.admin_notes || '');
     setConfirming(false);
   };
 
+  const options = selectedMatch ? getResolutionOptions(selectedMatch, playerName) : [];
+  const chosen = options.find(o => o.val === outcomeVal);
+
   const handleValidate = async () => {
-    if (!selectedMatch || !absentChoice) return;
+    if (!selectedMatch || !chosen) return;
     setWorking(true);
-
-    const isDouble = absentChoice === 'BOTH';
-    const absentId = isDouble ? null : absentChoice;
-    const presentId = isDouble
-      ? null
-      : (selectedMatch.player1_id === absentId ? selectedMatch.player2_id : selectedMatch.player1_id);
-
-    const p1Points = isDouble ? 0 : (selectedMatch.player1_id === presentId ? 4 : 0);
-    const p2Points = isDouble ? 0 : (selectedMatch.player2_id === presentId ? 4 : 0);
 
     const { error } = await supabase
       .from('matches')
       .update({
         status: 'complete',
-        winner_id: presentId,
-        no_show_player_id: absentId,
+        winner_id: chosen.winnerId,
+        no_show_player_id: chosen.absentId,
         is_halved: false,
-        resolution_type: isDouble ? 'double_no_show' : 'no_show',
-        player1_points: p1Points,
-        player2_points: p2Points,
-        result_summary: isDouble ? 'Double No-Show (0/0)' : 'Win by No-Show',
+        resolution_type: chosen.resolutionType,
+        player1_points: chosen.p1Points,
+        player2_points: chosen.p2Points,
+        result_summary: chosen.summary,
         admin_notes: notes.trim() || null,
         resolved_by: currentUser?.id || null,
         resolved_at: new Date().toISOString(),
@@ -272,21 +398,17 @@ const NoShowQueue = ({ matches, rounds, players, currentUser, working, setWorkin
 
     setConfirming(false);
     setSelectedMatch(null);
-    showToast(
-      isDouble
-        ? 'Double no-show saved (0 pts each)'
-        : `Saved: ${playerName(presentId)} awarded 4 pts, ${playerName(absentId)} 0 pts`
-    );
+    showToast(chosen.toastText);
     await onDone();
   };
 
   return (
     <Card style={{ marginBottom: 12, border: '1px solid rgba(251,191,36,0.35)' }}>
       <div style={{ fontSize: 13, fontWeight: 700, color: '#fbbf24', marginBottom: 6 }}>
-        ⚠️ Unplayed Matches in Completed Rounds ({unplayedInCompletedRounds.length})
+        ⚠️ Unresolved Matches in Completed Rounds ({unplayedInCompletedRounds.length})
       </div>
       <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 10 }}>
-        Validate forfeits and assign points (winner 4 pts, no-show 0 pts).
+        Record a played result (4 / 1 pts) or validate a no-show (4 / 0 pts or 0 / 0 pts).
       </div>
 
       {unplayedInCompletedRounds.map(m => {
@@ -317,7 +439,7 @@ const NoShowQueue = ({ matches, rounds, players, currentUser, working, setWorkin
               </div>
             </div>
             <Btn small variant="warning" disabled={working} onClick={() => openReview(m)}>
-              Validate
+              Resolve
             </Btn>
           </div>
         );
@@ -334,13 +456,9 @@ const NoShowQueue = ({ matches, rounds, players, currentUser, working, setWorkin
           }}
         >
           <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 8 }}>
-            Confirm No-Show: {playerName(selectedMatch.player1_id)} vs {playerName(selectedMatch.player2_id)}
+            Resolve Match: {playerName(selectedMatch.player1_id)} vs {playerName(selectedMatch.player2_id)}
           </div>
-          {[
-            { val: selectedMatch.player1_id, txt: `${playerName(selectedMatch.player1_id)} no-show → 0 / 4 pts` },
-            { val: selectedMatch.player2_id, txt: `${playerName(selectedMatch.player2_id)} no-show → 4 / 0 pts` },
-            { val: 'BOTH', txt: 'Both no-show → 0 / 0 pts' },
-          ].map(opt => (
+          {options.map(opt => (
             <label
               key={opt.val}
               style={{
@@ -354,10 +472,10 @@ const NoShowQueue = ({ matches, rounds, players, currentUser, working, setWorkin
             >
               <input
                 type="radio"
-                name="noshow-choice"
-                checked={absentChoice === opt.val}
+                name="match-resolution-choice"
+                checked={outcomeVal === opt.val}
                 onChange={() => {
-                  setAbsentChoice(opt.val);
+                  setOutcomeVal(opt.val);
                   setConfirming(false);
                 }}
               />
@@ -367,12 +485,12 @@ const NoShowQueue = ({ matches, rounds, players, currentUser, working, setWorkin
           <Inp
             value={notes}
             onChange={e => setNotes(e.target.value)}
-            placeholder="Optional admin note (e.g. confirmed via captain)"
+            placeholder="Optional admin note (e.g. score reported verbally)"
             style={{ marginTop: 6, marginBottom: 10, padding: '8px 10px', fontSize: 12 }}
           />
           {!confirming ? (
             <div style={{ display: 'flex', gap: 8 }}>
-              <Btn small disabled={working} onClick={() => setConfirming(true)}>
+              <Btn small disabled={working || !chosen} onClick={() => setConfirming(true)}>
                 Approve & Assign Points
               </Btn>
               <Btn small variant="ghost" disabled={working} onClick={() => setSelectedMatch(null)}>
@@ -389,9 +507,7 @@ const NoShowQueue = ({ matches, rounds, players, currentUser, working, setWorkin
               }}
             >
               <div style={{ fontSize: 12, fontWeight: 700, color: '#fbbf24', marginBottom: 8 }}>
-                {absentChoice === 'BOTH'
-                  ? `Confirm double no-show: ${playerName(selectedMatch.player1_id)} (0 pts) & ${playerName(selectedMatch.player2_id)} (0 pts)?`
-                  : `Confirm: ${playerName(selectedMatch.player1_id === absentChoice ? selectedMatch.player2_id : selectedMatch.player1_id)} gets 4 pts, ${playerName(absentChoice)} gets 0 pts?`}
+                {chosen?.confirmText}
               </div>
               <div style={{ display: 'flex', gap: 8 }}>
                 <Btn small variant="warning" disabled={working} onClick={handleValidate}>
@@ -557,6 +673,7 @@ const RoundForm = ({ tournament, courses, players = [], currentUser, existing, o
 
   const openNoShowEditor = (m) => {
     setResolvingMatchId(m.id);
+    setOutcomeVal(`PLAYED_WIN_${m.player1_id}`);
     setAbsentChoice(m.player1_id);
     setMatchNotes(m.no_show_note || m.admin_notes || '');
     setConfirmingSave(false);
@@ -576,6 +693,40 @@ const RoundForm = ({ tournament, courses, players = [], currentUser, existing, o
 
     const p1Points = isDouble ? 0 : (match.player1_id === presentId ? 4 : 0);
     const p2Points = isDouble ? 0 : (match.player2_id === presentId ? 4 : 0);
+
+    const chosen = getResolutionOptions(match, playerName).find(o => o.val === outcomeVal);
+    if (!match || !chosen) return;
+    setSavingMatch(true);
+    setMatchFeedback('');
+
+    const { error: upErr } = await supabase
+      .from('matches')
+      .update({
+        status: 'complete',
+        winner_id: chosen.winnerId,
+        no_show_player_id: chosen.absentId,
+        is_halved: false,
+        resolution_type: chosen.resolutionType,
+        player1_points: chosen.p1Points,
+        player2_points: chosen.p2Points,
+        result_summary: chosen.summary,
+        admin_notes: matchNotes.trim() || null,
+        resolved_by: currentUser?.id || null,
+        resolved_at: new Date().toISOString(),
+      })
+      .eq('id', match.id);
+
+    setSavingMatch(false);
+    if (upErr) {
+      setMatchFeedback(upErr.message);
+      return;
+    }
+
+    setResolvingMatchId(null);
+    setConfirmingSave(false);
+    setMatchFeedback(chosen.toastText);
+    await loadRoundMatches();
+    onRefresh?.();
 
     const { error: upErr } = await supabase
       .from('matches')
