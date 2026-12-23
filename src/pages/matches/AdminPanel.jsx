@@ -205,72 +205,6 @@ const BackHeader = ({ title, onBack }) => (
     <div style={{ fontSize: 20, fontWeight: 800, color: 'var(--text-primary)', fontFamily: "'Syne', sans-serif" }}>{title}</div>
   </div>
 );
-const getResolutionOptions = (match, playerName) => {
-  const p1 = playerName(match.player1_id);
-  const p2 = playerName(match.player2_id);
-  return [
-    {
-      val: `PLAYED_WIN_${match.player1_id}`,
-      txt: `${p1} won (played, not scored) → 4 / 1 pts`,
-      winnerId: match.player1_id,
-      absentId: null,
-      p1Points: 4,
-      p2Points: 1,
-      resolutionType: 'normal',
-      summary: `${p1} won (Admin recorded)`,
-      confirmText: `Confirm played match: ${p1} gets 4 pts, ${p2} gets 1 pt?`,
-      toastText: `Saved: ${p1} awarded 4 pts, ${p2} 1 pt`,
-    },
-    {
-      val: `PLAYED_WIN_${match.player2_id}`,
-      txt: `${p2} won (played, not scored) → 1 / 4 pts`,
-      winnerId: match.player2_id,
-      absentId: null,
-      p1Points: 1,
-      p2Points: 4,
-      resolutionType: 'normal',
-      summary: `${p2} won (Admin recorded)`,
-      confirmText: `Confirm played match: ${p2} gets 4 pts, ${p1} gets 1 pt?`,
-      toastText: `Saved: ${p2} awarded 4 pts, ${p1} 1 pt`,
-    },
-    {
-      val: `NOSHOW_${match.player1_id}`,
-      txt: `${p1} no-show → 0 / 4 pts`,
-      winnerId: match.player2_id,
-      absentId: match.player1_id,
-      p1Points: 0,
-      p2Points: 4,
-      resolutionType: 'no_show',
-      summary: 'Win by No-Show',
-      confirmText: `Confirm no-show: ${p2} gets 4 pts, ${p1} gets 0 pts?`,
-      toastText: `Saved: ${p2} awarded 4 pts, ${p1} 0 pts`,
-    },
-    {
-      val: `NOSHOW_${match.player2_id}`,
-      txt: `${p2} no-show → 4 / 0 pts`,
-      winnerId: match.player1_id,
-      absentId: match.player2_id,
-      p1Points: 4,
-      p2Points: 0,
-      resolutionType: 'no_show',
-      summary: 'Win by No-Show',
-      confirmText: `Confirm no-show: ${p1} gets 4 pts, ${p2} gets 0 pts?`,
-      toastText: `Saved: ${p1} awarded 4 pts, ${p2} 0 pts`,
-    },
-    {
-      val: 'BOTH_NOSHOW',
-      txt: 'Both no-show → 0 / 0 pts',
-      winnerId: null,
-      absentId: null,
-      p1Points: 0,
-      p2Points: 0,
-      resolutionType: 'double_no_show',
-      summary: 'Double No-Show (0/0)',
-      confirmText: `Confirm double no-show: ${p1} (0 pts) & ${p2} (0 pts)?`,
-      toastText: 'Double no-show saved (0 pts each)',
-    },
-  ];
-};
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // NO-SHOW QUEUE (ADMIN VALIDATION + PRE-SAVE CONFIRMATION)
@@ -698,35 +632,6 @@ const RoundForm = ({ tournament, courses, players = [], currentUser, existing, o
     if (!match || !chosen) return;
     setSavingMatch(true);
     setMatchFeedback('');
-
-    const { error: upErr } = await supabase
-      .from('matches')
-      .update({
-        status: 'complete',
-        winner_id: chosen.winnerId,
-        no_show_player_id: chosen.absentId,
-        is_halved: false,
-        resolution_type: chosen.resolutionType,
-        player1_points: chosen.p1Points,
-        player2_points: chosen.p2Points,
-        result_summary: chosen.summary,
-        admin_notes: matchNotes.trim() || null,
-        resolved_by: currentUser?.id || null,
-        resolved_at: new Date().toISOString(),
-      })
-      .eq('id', match.id);
-
-    setSavingMatch(false);
-    if (upErr) {
-      setMatchFeedback(upErr.message);
-      return;
-    }
-
-    setResolvingMatchId(null);
-    setConfirmingSave(false);
-    setMatchFeedback(chosen.toastText);
-    await loadRoundMatches();
-    onRefresh?.();
 
     const { error: upErr } = await supabase
       .from('matches')
