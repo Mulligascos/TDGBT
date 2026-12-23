@@ -3,7 +3,7 @@ import { supabase } from '../supabaseClient';
 import { BRAND, formatName, formatDate } from '../utils';
 import { LogoWatermark } from '../components/ui';
 import { MapPin, Plus, Check, X, Target, ChevronLeft, Trash2, Lock } from 'lucide-react';
-import { ensureSession } from '../utils/ensureSession';
+import { ensureSession } from '../hooks/ensureSession';
 
 const pageStyle = {
   minHeight: '100vh',
